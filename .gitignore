@@ -9,3 +9,6 @@ Thumbs.db
 .idea/
 .archive/
 *.tmp
+.env
+.env.*
+*.key

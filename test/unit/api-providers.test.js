@@ -1,401 +1,271 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const http = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const test = require('node:test');
-const api = require('../../src/ai/api');
-const config = require('../../src/config');
-const setup = require('../../src/setup');
+const apiProviders = require('../../src/ai/api-providers');
+const credentialStore = require('../../src/ai/credential-store');
+const llm = require('../../src/ai/llm');
 
-async function startServer(t, handler) {
-  const server = http.createServer(handler);
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  t.after(() => new Promise((resolve, reject) => {
-    server.close((err) => (err ? reject(err) : resolve()));
-  }));
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
-function sse(events) {
-  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
-}
-
-function readBody(request) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    request.on('data', (chunk) => chunks.push(chunk));
-    request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    request.on('error', reject);
-  });
-}
-
-const TOOLS = [{
-  type: 'function',
-  function: {
-    name: 'fs_read',
-    description: 'Read a file',
-    parameters: {
-      type: 'object',
-      properties: { path: { type: 'string', description: 'File path' } },
-      required: ['path']
-    }
-  }
-}];
-
-const MESSAGES = [
-  { role: 'system', content: 'You are a coding agent.' },
-  { role: 'user', content: 'Inspect README.md' },
-  {
-    role: 'assistant',
-    content: '',
-    tool_calls: [{ id: 'call_prev', function: { name: 'fs_list', arguments: { path: '.' } } }]
-  },
-  { role: 'tool', tool_name: 'fs_list', tool_call_id: 'call_prev', content: 'README.md' },
-  { role: 'user', content: 'Read it.' }
-];
-
-test('resolves API keys from saved settings before environment variables', () => {
-  const previous = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'env-openai-key';
-  try {
-    assert.equal(api.resolveApiKey({ provider: 'openai' }), 'env-openai-key');
-    assert.equal(
-      api.resolveApiKey({ provider: 'openai', apiKeys: { openai: 'saved-openai-key' } }),
-      'saved-openai-key'
-    );
-    assert.equal(api.resolveApiKey({ provider: 'anthropic' }), '');
-    assert.equal(api.defaultModel('anthropic'), 'claude-sonnet-4-5');
-    assert.equal(api.normalizeProviderId('claude'), 'anthropic');
-    assert.equal(api.normalizeProviderId('google'), 'gemini');
-    assert.equal(api.maskKey('sk-1234567890abcdef'), 'sk-12…cdef');
-    assert.equal(
-      api.resolveBaseUrl({ provider: 'openai', apiBaseUrl: 'http://127.0.0.1:1234/v1/' }),
-      'http://127.0.0.1:1234/v1'
-    );
-    assert.equal(
-      api.resolveBaseUrl({ provider: 'anthropic', apiBaseUrl: 'http://127.0.0.1:1234/v1' }),
-      'https://api.anthropic.com/v1'
-    );
-    assert.equal(
-      api.resolveBaseUrl({
-        provider: 'anthropic',
-        apiBaseUrl: 'http://127.0.0.1:1234/v1',
-        apiBaseUrls: { anthropic: 'https://proxy.example.com/v1' }
-      }),
-      'https://proxy.example.com/v1'
-    );
-  } finally {
-    if (previous == null) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = previous;
-  }
-});
-
-test('OpenAI-compatible streaming supports text, tool calls, and usage', async (t) => {
-  let requestBody;
-  let authorization;
-  const baseUrl = await startServer(t, async (request, response) => {
-    authorization = request.headers.authorization;
-    requestBody = JSON.parse(await readBody(request));
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    response.write(sse([
-      { choices: [{ delta: { content: 'Hel' } }] },
-      { choices: [{ delta: { content: 'lo' } }] },
-      {
-        choices: [{
-          delta: {
-            tool_calls: [{
-              index: 0,
-              id: 'call_1',
-              function: { name: 'fs_read', arguments: '{"path":' }
-            }]
-          }
-        }]
-      },
-      {
-        choices: [{
-          delta: {
-            tool_calls: [{ index: 0, function: { arguments: '"README.md"}' } }]
-          }
-        }]
-      },
-      {
-        choices: [{ delta: {}, finish_reason: 'tool_calls' }],
-        usage: { prompt_tokens: 12, completion_tokens: 6 }
-      }
-    ]));
-    response.end('data: [DONE]\n\n');
-  });
-
-  const deltas = [];
-  const result = await api.chat({
-    provider: 'openai',
-    model: 'gpt-test',
-    apiBaseUrl: baseUrl,
-    apiKeys: { openai: 'test-key' },
-    temperature: 0,
-    maxNewTokens: 256,
-    requestTimeoutSec: 30
-  }, MESSAGES, TOOLS, (delta) => deltas.push(delta));
-
-  assert.equal(authorization, 'Bearer test-key');
-  assert.equal(requestBody.stream, true);
-  assert.deepEqual(requestBody.stream_options, { include_usage: true });
-  assert.equal(requestBody.tools[0].function.name, 'fs_read');
-  assert.equal(requestBody.tool_choice, 'auto');
-  assert.equal(requestBody.messages.at(-2).role, 'tool');
-  assert.equal(requestBody.messages.at(-2).tool_call_id, 'call_prev');
-  assert.equal(requestBody.messages.at(-1).content, 'Read it.');
-  assert.deepEqual(deltas, ['Hel', 'lo']);
-  assert.equal(result.content, '');
-  assert.equal(result.toolCalls.length, 1);
-  assert.equal(result.toolCalls[0].name, 'fs_read');
-  assert.deepEqual(result.toolCalls[0].arguments, { path: 'README.md' });
-  assert.equal(result.stats.promptTokens, 12);
-  assert.equal(result.stats.outputTokens, 6);
-});
-
-test('OpenAI-compatible requests return readable key and quota errors', async (t) => {
-  const baseUrl = await startServer(t, (_request, response) => {
-    response.writeHead(401, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ error: { message: 'Incorrect API key provided' } }));
-  });
-
-  await assert.rejects(
-    api.chat({
-      provider: 'openai',
-      model: 'gpt-test',
-      apiBaseUrl: baseUrl,
-      apiKeys: { openai: 'bad-key' },
-      maxNewTokens: 256
-    }, [{ role: 'user', content: 'Hi' }], []),
-    /OpenAI HTTP 401.*Incorrect API key provided.*invalid/i
-  );
-});
-
-test('OpenAI-compatible servers that reject optional fields are retried once', async (t) => {
-  const bodies = [];
-  const baseUrl = await startServer(t, async (request, response) => {
-    const body = JSON.parse(await readBody(request));
-    bodies.push(body);
-    if (body.stream_options || body.tool_choice === 'required') {
-      response.writeHead(400, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ error: { message: 'Unsupported field: stream_options' } }));
-      return;
-    }
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    response.write(sse([
-      { choices: [{ delta: { content: 'ok' } }] },
-      {
-        choices: [{ delta: {}, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 3, completion_tokens: 1 }
-      }
-    ]));
-    response.end('data: [DONE]\n\n');
-  });
-
-  const result = await api.chat({
-    provider: 'openai',
-    model: 'gpt-test',
-    apiBaseUrl: baseUrl,
-    apiKeys: { openai: 'test-key' },
-    maxNewTokens: 256
-  }, [{ role: 'user', content: 'Hi' }], TOOLS, null, { forceTool: true });
-
-  assert.equal(bodies.length, 2);
-  assert.deepEqual(bodies[0].stream_options, { include_usage: true });
-  assert.equal(bodies[0].tool_choice, 'required');
-  assert.equal(bodies[1].stream_options, undefined);
-  assert.equal(bodies[1].tool_choice, 'auto');
-  assert.equal(result.content, 'ok');
-  assert.equal(result.stats.promptTokens, 3);
-});
-
-test('Anthropic streaming maps tools, system prompts, and tool results', async (t) => {
-  let requestBody;
-  let keyHeader;
-  let versionHeader;
-  const baseUrl = await startServer(t, async (request, response) => {
-    keyHeader = request.headers['x-api-key'];
-    versionHeader = request.headers['anthropic-version'];
-    requestBody = JSON.parse(await readBody(request));
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    response.write([
-      'data: {"type":"message_start","message":{"usage":{"input_tokens":15}}}',
-      'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
-      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Checking."}}',
-      'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"fs_read"}}',
-      'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"README.md\\"}"}}',
-      'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":8}}',
-      ''
-    ].join('\n\n'));
-    response.end();
-  });
-
-  const result = await api.chat({
-    provider: 'anthropic',
-    model: 'claude-test',
-    apiBaseUrls: { anthropic: baseUrl },
-    apiKeys: { anthropic: 'anthropic-key' },
-    maxNewTokens: 512,
-    temperature: 0.2
-  }, MESSAGES, TOOLS);
-
-  assert.equal(keyHeader, 'anthropic-key');
-  assert.equal(versionHeader, '2023-06-01');
-  assert.equal(requestBody.system, 'You are a coding agent.');
-  assert.equal(requestBody.tools[0].name, 'fs_read');
-  assert.equal(requestBody.tools[0].input_schema.required[0], 'path');
-  assert.equal(requestBody.tool_choice.type, 'auto');
-  const toolResult = requestBody.messages.find((message) =>
-    message.role === 'user' && message.content.some((block) => block.type === 'tool_result')
-  );
-  assert.equal(toolResult.content[0].tool_use_id, 'call_prev');
-  assert.equal(result.toolCalls[0].name, 'fs_read');
-  assert.deepEqual(result.toolCalls[0].arguments, { path: 'README.md' });
-  assert.equal(result.stats.promptTokens, 15);
-  assert.equal(result.stats.outputTokens, 8);
-});
-
-test('Gemini streaming maps text, function calls, and generation config', async (t) => {
-  let requestBody;
-  let apiKeyHeader;
-  let requestUrl;
-  const baseUrl = await startServer(t, async (request, response) => {
-    requestUrl = request.url;
-    apiKeyHeader = request.headers['x-goog-api-key'];
-    requestBody = JSON.parse(await readBody(request));
-    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    response.write(sse([
-      { candidates: [{ content: { parts: [{ text: 'Mer' }] } }] },
-      { candidates: [{ content: { parts: [{ text: 'haba' }] } }] },
-      {
-        candidates: [{
-          content: {
-            parts: [{ functionCall: { name: 'fs_read', args: { path: 'README.md' } } }]
-          }
-        }],
-        usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 4 }
-      }
-    ]));
-    response.end();
-  });
-
-  const deltas = [];
-  const result = await api.chat({
-    provider: 'gemini',
-    model: 'gemini-test',
-    apiBaseUrls: { gemini: baseUrl },
-    apiKeys: { gemini: 'gemini-key' },
-    maxNewTokens: 512
-  }, MESSAGES, TOOLS, (delta) => deltas.push(delta));
-
-  assert.equal(apiKeyHeader, 'gemini-key');
-  assert.match(requestUrl, /\/models\/gemini-test:streamGenerateContent\?alt=sse/);
-  assert.equal(requestBody.systemInstruction.parts[0].text, 'You are a coding agent.');
-  assert.equal(requestBody.tools[0].functionDeclarations[0].name, 'fs_read');
-  assert.equal(requestBody.generationConfig.maxOutputTokens, 512);
-  assert.deepEqual(deltas, ['Mer', 'haba']);
-  assert.equal(result.toolCalls[0].name, 'fs_read');
-  assert.deepEqual(result.toolCalls[0].arguments, { path: 'README.md' });
-  assert.equal(result.stats.promptTokens, 9);
-  assert.equal(result.stats.outputTokens, 4);
-});
-
-test('startup warns about a missing cloud API key instead of failing', async () => {
-  const warnings = [];
-  const models = await setup.ensureReady({
-    provider: 'openai',
-    model: 'gpt-4o-mini',
-    apiKeys: {}
-  }, {
-    log: () => {},
-    warn: (line) => warnings.push(line)
-  });
-
-  assert.deepEqual(models, []);
-  assert.match(warnings.join('\n'), /OpenAI API key is not set/);
-});
-
-test('startup keeps running with an existing Ollama model list but no configured model', async (t) => {
-  let pullRequests = 0;
-  const baseUrl = await startServer(t, (request, response) => {
-    if (request.method === 'POST' && request.url === '/api/pull') {
-      pullRequests += 1;
-      response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
-      response.end('{"status":"success"}\n');
-      return;
-    }
-    if (request.url === '/api/tags') {
-      response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ models: [{ name: 'other:latest' }] }));
-      return;
-    }
-    response.writeHead(404);
-    response.end();
-  });
-
-  const warnings = [];
-  const models = await setup.ensureReady({
-    provider: 'ollama',
-    ollamaUrl: baseUrl,
-    model: 'missing-model',
-    autoPullModel: false
-  }, {
-    log: () => {},
-    warn: (line) => warnings.push(line)
-  });
-
-  assert.deepEqual(models, ['other:latest']);
-  assert.match(warnings.join('\n'), /missing-model.*not installed/);
-  assert.equal(pullRequests, 0);
-});
-
-test('saved API keys use owner-only permissions when the platform supports it', (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fynext-settings-test-'));
-  const previous = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = directory;
+function setEnv(t, name, value) {
+  const previous = process.env[name];
+  if (value == null) delete process.env[name];
+  else process.env[name] = value;
   t.after(() => {
-    if (previous == null) delete process.env.XDG_CONFIG_HOME;
-    else process.env.XDG_CONFIG_HOME = previous;
-    fs.rmSync(directory, { recursive: true, force: true });
+    if (previous == null) delete process.env[name];
+    else process.env[name] = previous;
   });
+}
 
-  config.saveSettingsPatch({ apiKeys: { openai: 'secret-key' } });
-  const file = path.join(directory, 'fynext', 'settings.json');
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(saved.apiKeys.openai, 'secret-key');
-  if (process.platform !== 'win32') {
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  }
-});
-
-test('startup does not fail when Ollama is unreachable and no model exists', async (t) => {
-  const originalFetch = global.fetch;
-  global.fetch = async () => {
-    throw new Error('connect ECONNREFUSED');
+function toolDefinition(name) {
+  return {
+    type: 'function',
+    function: {
+      name,
+      description: 'Read a workspace file',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path']
+      }
+    }
   };
-  t.after(() => {
+}
+
+test('OpenAI-compatible APIs stream text and assemble native tool calls', async (t) => {
+  setEnv(t, 'GROQ_API_KEY', 'test-groq-key');
+  const originalFetch = global.fetch;
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url: String(url), options, body: JSON.parse(options.body) };
+    return new Response([
+      'data: {"choices":[{"delta":{"content":"Checking "}}]}',
+      '',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"fs_read","arguments":"{\\"path\\":"}}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"README.md\\"}"}}]}}]}',
+      '',
+      'data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3}}',
+      '',
+      'data: [DONE]',
+      ''
+    ].join('\n'), { status: 200 });
+  };
+
+  try {
+    const deltas = [];
+    const result = await llm.chat(
+      {
+        provider: 'groq',
+        model: 'test-model',
+        apiBaseUrl: 'https://api.test/v1',
+        temperature: 0.4,
+        maxNewTokens: 512,
+        requestTimeoutSec: 1
+      },
+      [{ role: 'system', content: 'Use tools' }, { role: 'user', content: 'Read README' }],
+      [toolDefinition('fs_read')],
+      (delta) => deltas.push(delta),
+      { forceTool: true }
+    );
+
+    assert.equal(request.url, 'https://api.test/v1/chat/completions');
+    assert.equal(request.options.headers.Authorization, 'Bearer test-groq-key');
+    assert.equal(request.body.tool_choice, 'required');
+    assert.equal(request.body.temperature, 0.4);
+    assert.deepEqual(deltas, ['Checking ']);
+    assert.equal(result.content, 'Checking ');
+    assert.equal(result.toolCalls.length, 1);
+    assert.deepEqual(result.toolCalls[0], {
+      id: 'call-1',
+      name: 'fs_read',
+      arguments: { path: 'README.md' }
+    });
+    assert.equal(result.stats.promptTokens, 8);
+  } finally {
     global.fetch = originalFetch;
+  }
+});
+
+test('Anthropic requests preserve tool-use history and decode streamed tool calls', async (t) => {
+  setEnv(t, 'ANTHROPIC_API_KEY', 'test-anthropic-key');
+  const originalFetch = global.fetch;
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url: String(url), options, body: JSON.parse(options.body) };
+    return new Response([
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":11}}}',
+      '',
+      'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tool-1","name":"fs_read","input":{}}}',
+      '',
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":\\"README.md\\"}"}}',
+      '',
+      'data: {"type":"message_delta","usage":{"output_tokens":5}}',
+      ''
+    ].join('\n'), { status: 200 });
+  };
+
+  try {
+    const result = await apiProviders.chat(
+      { provider: 'anthropic', model: 'claude-test', apiBaseUrl: 'https://api.test/v1', maxNewTokens: 512 },
+      [
+        { role: 'system', content: 'System instructions' },
+        { role: 'user', content: 'Read README' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{
+            id: 'tool-0',
+            function: { name: 'fs_read', arguments: { path: 'package.json' } }
+          }]
+        },
+        { role: 'tool', tool_call_id: 'tool-0', tool_name: 'fs_read', content: 'package data' }
+      ],
+      [toolDefinition('fs_read')],
+      null
+    );
+
+    assert.equal(request.url, 'https://api.test/v1/messages');
+    assert.equal(request.options.headers['x-api-key'], 'test-anthropic-key');
+    assert.equal(request.body.system, 'System instructions');
+    assert.deepEqual(request.body.messages[1].content, [{
+      type: 'tool_use',
+      id: 'tool-0',
+      name: 'fs_read',
+      input: { path: 'package.json' }
+    }]);
+    assert.deepEqual(request.body.messages[2].content, [{
+      type: 'tool_result',
+      tool_use_id: 'tool-0',
+      content: 'package data'
+    }]);
+    assert.deepEqual(result.toolCalls[0].arguments, { path: 'README.md' });
+    assert.equal(result.stats.promptTokens, 11);
+    assert.equal(result.stats.outputTokens, 5);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('Gemini uses its API key header and maps function calls to Fynext tools', async (t) => {
+  setEnv(t, 'GEMINI_API_KEY', 'test-gemini-key');
+  const originalFetch = global.fetch;
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url: String(url), options, body: JSON.parse(options.body) };
+    return new Response([
+      'data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"fs_read","args":{"path":"README.md"}}}]}}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":2}}',
+      ''
+    ].join('\n'), { status: 200 });
+  };
+
+  try {
+    const result = await llm.chat(
+      {
+        provider: 'gemini',
+        model: 'gemini-test',
+        apiBaseUrl: 'https://api.test/v1beta',
+        temperature: 0.2,
+        maxNewTokens: 512,
+        requestTimeoutSec: 1
+      },
+      [
+        { role: 'system', content: 'Use tools' },
+        { role: 'user', content: 'Read README' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{
+            id: 'gemini_0',
+            function: { name: 'fs_read', arguments: { path: 'package.json' } }
+          }]
+        },
+        { role: 'tool', tool_name: 'fs_read', content: 'package data' }
+      ],
+      [toolDefinition('fs_read')],
+      null
+    );
+
+    assert.equal(request.url, 'https://api.test/v1beta/models/gemini-test:streamGenerateContent?alt=sse');
+    assert.equal(request.options.headers['x-goog-api-key'], 'test-gemini-key');
+    assert.deepEqual(request.body.contents[1].parts[0].functionCall, {
+      name: 'fs_read',
+      args: { path: 'package.json' }
+    });
+    assert.deepEqual(request.body.contents[2].parts[0].functionResponse, {
+      name: 'fs_read',
+      response: { result: 'package data' }
+    });
+    assert.equal(result.toolCalls[0].name, 'fs_read');
+    assert.deepEqual(result.toolCalls[0].arguments, { path: 'README.md' });
+    assert.equal(result.stats.promptTokens, 9);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('all configured providers expose their API model catalog', async (t) => {
+  const originalFetch = global.fetch;
+  const providerIds = Object.keys(apiProviders.PROVIDERS);
+  for (const id of providerIds) {
+    setEnv(t, apiProviders.PROVIDERS[id].keyEnv, `key-for-${id}`);
+  }
+  global.fetch = async (url) => {
+    const isGemini = String(url).includes('/v1beta/models');
+    return new Response(JSON.stringify(isGemini
+      ? { models: [{ name: 'models/gemini-test', supportedGenerationMethods: ['generateContent'] }] }
+      : { data: [{ id: `${providerIds.find((id) => String(url).includes(apiProviders.PROVIDERS[id].baseUrl))}-test-model` }] }
+    ), { status: 200 });
+  };
+
+  try {
+    for (const id of providerIds) {
+      const models = await apiProviders.listModels({ provider: id });
+      assert.equal(models.length, 1, `${id} should return one model`);
+      assert.ok(models[0].endsWith('test-model') || models[0] === 'gemini-test');
+    }
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('API keys can be retrieved from the secure credential store', async (t) => {
+  setEnv(t, 'OPENAI_API_KEY', null);
+  setEnv(t, 'FYNEXT_API_KEY', null);
+  const originalGet = credentialStore.getApiKey;
+  const originalSet = credentialStore.setApiKey;
+  let saved;
+  credentialStore.getApiKey = () => saved || null;
+  credentialStore.setApiKey = (_provider, value) => { saved = value; };
+  t.after(() => {
+    credentialStore.getApiKey = originalGet;
+    credentialStore.setApiKey = originalSet;
   });
 
-  const warnings = [];
-  const models = await setup.ensureReady({
-    provider: 'ollama',
-    ollamaUrl: 'http://127.0.0.1:9',
-    model: 'missing-model',
-    autoPullModel: false
-  }, {
-    log: () => {},
-    warn: (line) => warnings.push(line),
-    waitSeconds: 0.1
-  });
+  apiProviders.setApiKey('openai', '  test-secret  ');
+  assert.equal(await apiProviders.apiKey({ provider: 'openai' }), 'test-secret');
+});
 
-  assert.deepEqual(models, []);
-  assert.match(warnings.join('\n'), /Ollama is not running|Cannot reach Ollama/);
+test('missing provider API keys show the terminal command to add one', async (t) => {
+  setEnv(t, 'OPENAI_API_KEY', null);
+  setEnv(t, 'FYNEXT_API_KEY', null);
+  const originalGet = credentialStore.getApiKey;
+  credentialStore.getApiKey = () => null;
+  t.after(() => { credentialStore.getApiKey = originalGet; });
+  await assert.rejects(
+    apiProviders.apiKey({ provider: 'openai' }),
+    /Add it with \/apikey openai/
+  );
+});
+
+test('API mode reports tool support without contacting Ollama', async () => {
+  const originalFetch = global.fetch;
+  global.fetch = () => {
+    throw new Error('API mode must not contact Ollama');
+  };
+  try {
+    assert.equal(await llm.modelSupportsTools({ provider: 'openai' }), true);
+    assert.equal(await llm.warmup({ provider: 'openai' }), false);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

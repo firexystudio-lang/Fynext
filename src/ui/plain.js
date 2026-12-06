@@ -22,6 +22,7 @@ class PlainPresenter {
     this.stopping = false;
     this.rl = null;
     this.pendingConfirm = null;
+    this.pendingSecret = null;
     this._thinking = false;
     this._thinkingStatus = '';
     this._thinkingSweepTick = 0;
@@ -107,6 +108,39 @@ class PlainPresenter {
 
   submitHandler(fn) {
     this.onSubmit = fn;
+  }
+
+  promptSecret(prompt) {
+    if (!this.rl || !this.stdin.isTTY) {
+      return Promise.reject(new Error('Secret input requires an interactive terminal.'));
+    }
+    if (this.pendingSecret) return Promise.reject(new Error('A secret prompt is already active.'));
+    this._finishStream();
+    this._clearPrompt();
+    const history = Array.isArray(this.rl.history) ? this.rl.history.slice() : null;
+    const writeToOutput = this.rl._writeToOutput;
+    if (typeof writeToOutput !== 'function') {
+      return Promise.reject(new Error('This terminal does not support hidden secret input.'));
+    }
+    this._write(`${String(prompt || 'API key')} (hidden; Ctrl+C cancels): `);
+    this.rl._writeToOutput = () => {};
+    this._promptActive = true;
+    return new Promise((resolve) => {
+      this.pendingSecret = { resolve, history, writeToOutput };
+    });
+  }
+
+  _finishSecret(value) {
+    const pending = this.pendingSecret;
+    if (!pending) return;
+    this.pendingSecret = null;
+    this.rl._writeToOutput = pending.writeToOutput;
+    if (pending.history && Array.isArray(this.rl.history)) {
+      this.rl.history.splice(0, this.rl.history.length, ...pending.history);
+    }
+    this._line();
+    pending.resolve(value);
+    this._prompt();
   }
 
   abortHandler(fn) {
@@ -344,6 +378,10 @@ class PlainPresenter {
 
   _onLine(line) {
     this._promptActive = false;
+    if (this.pendingSecret) {
+      this._finishSecret(String(line == null ? '' : line).trim() || null);
+      return;
+    }
     if (this.pendingConfirm) {
       const pending = this.pendingConfirm;
       this.pendingConfirm = null;
@@ -377,6 +415,10 @@ class PlainPresenter {
 
   _onSigint() {
     this._promptActive = false;
+    if (this.pendingSecret) {
+      this._finishSecret(null);
+      return;
+    }
     if (this.pendingConfirm) {
       const pending = this.pendingConfirm;
       this.pendingConfirm = null;

@@ -18,8 +18,8 @@ const SLASH_COMMANDS = [
   { name: 'help', description: 'Show commands and keyboard shortcuts' },
   { name: 'model', description: 'Select or switch the model', takesArgs: true },
   { name: 'models', description: 'Select a model for the current engine' },
-  { name: 'engine', description: 'Switch provider (Ollama, Lumen, or a cloud API)', takesArgs: true },
-  { name: 'key', description: 'Show, save, or remove a cloud provider API key', takesArgs: true },
+  { name: 'engine', description: 'Switch model engine or API provider', takesArgs: true },
+  { name: 'apikey', description: 'Save or remove an API key securely', takesArgs: true },
   { name: 'gpu', description: 'Show or set Lumen GPU usage', takesArgs: true },
   { name: 'usage', description: 'Show session token usage' },
   { name: 'tools', description: 'List available tools' },
@@ -66,21 +66,23 @@ const SLASH_ARGUMENTS = {
   },
   model: { hint: 'Press Enter to choose a model, or type its name.' },
   engine: {
-    hint: 'Choose a model provider:',
+    hint: 'Choose a model engine or API provider:',
     options: [
       'ollama',
       'lumen',
       'openai',
       'anthropic',
       'gemini',
-      'openrouter',
       'groq',
       'deepseek',
-      'mistral'
+      'mistral',
+      'xai',
+      'openrouter'
     ]
   },
-  key: {
-    hint: 'Enter an API key, or type "remove" to delete the saved key.'
+  apikey: {
+    hint: 'Choose a provider to save its API key securely:',
+    options: ['openai', 'anthropic', 'gemini', 'groq', 'deepseek', 'mistral', 'xai', 'openrouter']
   },
   gpu: {
     hint: 'Choose Lumen GPU usage:',
@@ -298,6 +300,8 @@ class Screen {
     this.thinkingExpanded = !!options.thinkingExpanded;
     this.pendingConfirm = null;
     this.pendingSelection = null;
+    this.pendingSecret = null;
+    this.secretInput = '';
     this.started = false;
     this.onSubmit = null;
     this.onAbort = null;
@@ -350,6 +354,7 @@ class Screen {
 
   stop() {
     if (!this.started) return;
+    if (this.pendingSecret) this._finishSecret(null);
     this.started = false;
     if (this.pendingSelection) {
       const pending = this.pendingSelection;
@@ -389,6 +394,31 @@ class Screen {
 
   submitHandler(fn) {
     this.onSubmit = fn;
+  }
+
+  promptSecret(prompt) {
+    if (!this.started || !this.interactive) {
+      return Promise.reject(new Error('Secret input requires an interactive terminal.'));
+    }
+    if (this.pendingSecret) return Promise.reject(new Error('A secret prompt is already active.'));
+    this.input = [];
+    this.cursor = 0;
+    this.secretInput = '';
+    return new Promise((resolve) => {
+      this.pendingSecret = { prompt: String(prompt || 'Secret'), resolve };
+      this.scheduleRender();
+    });
+  }
+
+  _finishSecret(value) {
+    const pending = this.pendingSecret;
+    if (!pending) return;
+    this.pendingSecret = null;
+    this.input = [];
+    this.cursor = 0;
+    this.secretInput = '';
+    pending.resolve(value);
+    this.scheduleRender();
   }
 
   abortHandler(fn) {
@@ -964,6 +994,7 @@ class Screen {
   }
 
   _boxTitle() {
+    if (this.pendingSecret) return this.pendingSecret.prompt;
     if (this.pendingConfirm) return 'approval';
     if (this.pendingSelection) return this.pendingSelection.question;
     if (this.busy) return 'response';
@@ -971,6 +1002,7 @@ class Screen {
   }
 
   _boxHint() {
+    if (this.pendingSecret) return 'Type API key (hidden)  ' + S.sep + '  Enter save  ' + S.sep + '  Esc cancel';
     if (this.pendingConfirm) {
       return this.pendingConfirm.allowAlways
         ? 'y / n / a (always allow)  ' + S.sep + '  Enter'
@@ -1939,6 +1971,13 @@ class Screen {
   }
 
   _insertText(text) {
+    if (this.pendingSecret) {
+      this.secretInput += sanitizeInput(text).replace(/[\r\n]/g, '');
+      this.input = Array.from('*'.repeat(Array.from(this.secretInput).length));
+      this.cursor = this.input.length;
+      this.scheduleRender();
+      return;
+    }
     if (this.busy && !this.pendingConfirm) return;
     const chars = Array.from(sanitizeInput(text));
     if (!chars.length) return;
@@ -2191,6 +2230,23 @@ class Screen {
   _handleKey(key) {
     if (!key) return;
     if (this._keybindMap && this._keybindMap[key]) key = this._keybindMap[key];
+    if (this.pendingSecret) {
+      if (key === 'enter') return this._finishSecret(this.secretInput.trim() || null);
+      if (key === 'escape' || key === 'ctrl+c') return this._finishSecret(null);
+      if (key === 'backspace' || key === 'delete') {
+        this.secretInput = Array.from(this.secretInput).slice(0, -1).join('');
+        this.input = Array.from('*'.repeat(Array.from(this.secretInput).length));
+        this.cursor = this.input.length;
+        return this.scheduleRender();
+      }
+      if (key === 'ctrl+u') {
+        this.secretInput = '';
+        this.input = [];
+        this.cursor = 0;
+        return this.scheduleRender();
+      }
+      return;
+    }
     if (this.commandResult) {
       if (key === 'up' || key === 'wheelup') return this._scrollCommandResult(-1);
       if (key === 'down' || key === 'wheeldown') return this._scrollCommandResult(1);

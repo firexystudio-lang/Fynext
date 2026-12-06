@@ -1,7 +1,7 @@
 {
   "name": "@mfiretech/fynext",
   "version": "1.0.0",
-  "description": "Fynext - LLM-powered coding agent for the terminal with local and cloud providers",
+  "description": "Fynext - local LLM-powered coding agent for the terminal",
   "type": "commonjs",
   "main": "src/cli/main.js",
   "bin": {
@@ -23,6 +23,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
     "node-llama-cpp": "3.22.2",
     "serialport": "^12.0.0"
   },

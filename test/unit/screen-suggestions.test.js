@@ -89,6 +89,35 @@ test('slash argument suggestions render labels when typing a command and space',
   screen.setInput('/engine ');
   const engineSuggestions = stripAnsi(screen.renderToString(90, 30));
   assert.match(engineSuggestions, /ollama/);
+  assert.match(engineSuggestions, /openai/);
+  assert.match(engineSuggestions, /anthropic/);
+
+  screen.setInput('/apikey ');
+  const apiKeySuggestions = stripAnsi(screen.renderToString(90, 30));
+  assert.match(apiKeySuggestions, /openai/);
+  assert.ok(screen._activeSuggestions().items.some((item) => item.value === 'openrouter'));
+});
+
+test('API key prompt masks input and keeps the secret out of command history', async (t) => {
+  const screen = makeScreen();
+  screen.interactive = true;
+  screen.started = true;
+  screen.stdout = {
+    isTTY: true,
+    columns: 90,
+    rows: 30,
+    write() {}
+  };
+  t.after(() => screen.stop());
+
+  const result = screen.promptSecret('OpenAI API key');
+  screen._insertText('private-key');
+  assert.equal(screen.getInput(), '***********');
+  assert.doesNotMatch(stripAnsi(screen.renderToString(90, 30)), /private-key/);
+  screen._handleKey('backspace');
+  screen._handleKey('enter');
+  assert.equal(await result, 'private-ke');
+  assert.deepEqual(screen.history, []);
 });
 
 test('port command suggests the Fynext ESP32 activation target', () => {
