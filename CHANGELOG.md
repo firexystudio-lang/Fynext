@@ -2,7 +2,7 @@
 
 All notable changes to Fynext are documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-23
 
 ### Security
 
