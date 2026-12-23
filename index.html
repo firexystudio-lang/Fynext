@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fynext</title>
+<meta name="claude:search" content="Fynext'in tanıtım sitesi: terminalde çalışan yapay zekâ kodlama ajanı. Turuncu zemin üzerinde piksel harfler ve kısa ekran videolarıyla ajanın hata düzeltmesini, sayfayı görmesini, plan yapmasını ve bilgisayar kullanmasını gösterir. Cihazın diline göre on bir dilde açılır, üstte dil menüsü vardır. Düğmeleri GitHub deposunu açar. Landing page, product site.">
+<meta property="og:title" content="Fynext">
+<meta property="og:description" content="The coding agent that lives in your terminal.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://firexystudio-lang.github.io/Fynext/">
+<meta property="og:image" content="https://firexystudio-lang.github.io/Fynext/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ff9d2e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath fill='%23ff9d2e' d='M0 0h8v8H0z'/%3E%3Cpath fill='%2321140a' d='M2 1h4v1H3v2h3v1H3v2H2z'/%3E%3C/svg%3E">
+<meta name="description" content="Fynext, terminalinde çalışan yapay zekâ kodlama ajanı.">
+<style>
+@font-face{font-family:"Pixelify Sans";src:url(pixelify-sans-latin-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
+@font-face{font-family:"Pixelify Sans";src:url(pixelify-sans-latin-ext-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Figtree";src:url(figtree-latin-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
+@font-face{font-family:"Figtree";src:url(figtree-latin-ext-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Pixelify Sans";src:url(pixelify-sans-cyrillic-wght-normal.woff2) format("woff2");font-weight:300 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+/* Markanın kendi turuncusu ve terminal siyahı; iki temada da aynı. */
+:root{color-scheme:dark;--o:#ff9d2e;--o2:#ffc46b;--o3:#e67f12;--k:#1c1c1c;--k2:#262626;--t:#f4efe8;--m:#b9b1a6;--g:#72cd9a;--on:#21140a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--k);color:var(--t);font:500 17px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Pixelify Sans",Figtree,monospace;font-weight:600;line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:clamp(32px,4.6vw,52px)}h3{font-size:26px}p{margin:0;text-wrap:pretty}
+section,header,footer{position:relative;padding:clamp(56px,8vw,112px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto;position:relative}
+.or{background:var(--o);color:var(--on)}
+.win{display:block;width:100%;height:auto;border-radius:14px;background:var(--k)}
+section:not(.or) .win{outline:2px solid #3d3a36}
+.or .win{box-shadow:12px 12px 0 var(--o3)}
+.btn{display:inline-flex;align-items:center;gap:12px;min-height:56px;padding:0 28px;background:var(--on);color:#fff;font-weight:600;font-size:18px;text-decoration:none;border-radius:4px;box-shadow:6px 6px 0 var(--o3)}
+.btn:hover{transform:translate(3px,3px);box-shadow:3px 3px 0 var(--o3)}
+a:focus-visible,video:focus-visible{outline:3px solid #fff;outline-offset:4px}
+.btn svg{width:24px;height:24px;fill:currentColor}
+.dis{position:absolute;left:0;right:0;bottom:-1px;width:100%;height:72px;display:block}
+h1,h2,h3{hyphens:manual;overflow-wrap:break-word}
+:lang(ar) :is(h1,h2,h3),:lang(zh) :is(h1,h2,h3),:lang(ja) :is(h1,h2,h3),:is(:lang(ar),:lang(zh),:lang(ja)) [data-t=th]{font-family:system-ui,"Noto Sans",sans-serif;font-weight:800;line-height:1.25}
+:lang(ja),:lang(zh){line-break:strict}
+:lang(ja){word-break:auto-phrase}
+[dir=rtl] .rain{scale:-1 1}[dir=rtl] .rain i{scale:-1 1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.hero{padding-top:28px;padding-bottom:150px;overflow:hidden}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:clamp(28px,4vw,56px)}
+.top b{font:700 30px/1 "Pixelify Sans",monospace}
+.top div{display:flex;align-items:center;gap:20px}
+.top select{font:600 16px Figtree,system-ui,sans-serif;min-height:44px;padding:0 36px 0 14px;border:2px solid var(--on);border-radius:4px;color:var(--on);background:var(--o) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath fill='%2321140a' d='M0 0h2v2h2v2h2V2h2V0h2v2H8v2H6v2H4V4H2V2H0z'/%3E%3C/svg%3E") no-repeat right 12px center/12px;appearance:none;cursor:pointer}
+[dir=rtl] .top select{padding:0 14px 0 36px;background-position:left 12px center}
+.top option{background:#fff;color:#21140a}
+.top select:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.top a{color:inherit;font-weight:600;min-height:44px;display:flex;align-items:center;text-underline-offset:5px}
+.lead{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:clamp(28px,4vw,64px);align-items:center}
+.lead h1{font-size:clamp(38px,4.7vw,60px)}.lead h1:lang(ru){font-size:clamp(32px,3.9vw,50px)}
+.lead p{font-size:19px;margin:22px 0 32px;max-width:34ch}
+.rain{position:absolute;inset:0;font:600 26px/1 "Pixelify Sans",monospace;color:var(--o3);pointer-events:none}
+.rain i{position:absolute;font-style:normal;animation:d 9s ease-in-out infinite alternate}
+@keyframes d{to{transform:translate(var(--x),var(--y))}}
+@media(max-width:860px){.rain{opacity:.45}.lead{grid-template-columns:minmax(0,1fr)}.lead p{max-width:none}}
+</style>
+<header class="hero or">
+  <div class="rain" id="rain" aria-hidden="true"></div>
+  <div class="in">
+    <div class="top"><b>fynext</b><div><select id="lang" aria-label="Dil"></select><a href="https://github.com/firexystudio-lang/Fynext">GitHub</a></div></div>
+    <div class="lead">
+      <div>
+        <h1 data-t="h1">Terminalinde yaşayan kodlama ajanı</h1>
+        <p data-t="p1">Projeni okur, kodu yazar, testleri çalıştırır. Riskli bir şey yapmadan önce sana sorar.</p>
+        <a class="btn" href="https://github.com/firexystudio-lang/Fynext"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3 1 8l4.5 5 1.4-1.3L3.6 8l3.300-3.700zM10.500 3 9.100 4.300 12.400 8l-3.300 3.700 1.400 1.300L15 8z"/></svg><span data-t="btn">GitHub'da aç</span></a>
+      </div>
+      <video class="win" width="1280" height="678" src="logo.mp4" poster="logo.jpg" muted loop playsinline preload="metadata" aria-label="Fynext"></video>
+    </div>
+  </div>
+  <svg class="dis" data-c="#1c1c1c" aria-hidden="true"></svg>
+</header>
+
+<style>
+.big{display:grid;gap:clamp(24px,3vw,44px)}
+.cap{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:16px 48px;align-items:end}
+.cap p{color:var(--m);font-size:18px}
+.or .cap p{color:inherit}
+@media(max-width:760px){.cap{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section style="padding-bottom:150px">
+  <div class="in big">
+    <div class="cap"><h2 data-t="h2a">Hatayı bulur, gösterir, düzeltir</h2><p data-t="p2a">Ne istediğini yaz. Fynext değişikliği satır satır gösterir, onayını alır, sonra testleri çalıştırır.</p></div>
+    <video class="win" width="1280" height="678" src="duzelt.mp4" poster="duzelt.jpg" muted loop playsinline preload="none" data-l="h2a"></video>
+  </div>
+  <svg class="dis" data-c="#ff9d2e" aria-hidden="true"></svg>
+</section>
+
+<section class="or" style="padding-bottom:150px">
+  <div class="in big">
+    <div class="cap"><h2 data-t="h2b">Yaptığı sayfayı kendi gözüyle görür</h2><p data-t="p2b">Sayfayı masaüstü ve telefon boyutunda açar, bozuk duranı bulur, düzeltir ve bir daha bakar. Bu bizim testimizin kaydı.</p></div>
+    <video class="win" width="1600" height="900" src="gor.mp4" poster="gor.jpg" muted loop playsinline preload="none" data-l="h2b"></video>
+  </div>
+  <svg class="dis" data-c="#1c1c1c" aria-hidden="true"></svg>
+</section>
+
+<style>
+.clips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(40px,5vw,72px) clamp(24px,3vw,48px);margin-top:clamp(32px,4vw,56px)}
+.clips h3{margin:20px 0 8px;color:var(--o)}
+.clips p{color:var(--m);max-width:56ch}
+@media(max-width:760px){.clips{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section>
+  <div class="in">
+    <h2 data-t="h2c">Bir terminalden fazlası</h2>
+    <div class="clips" id="clips"></div>
+  </div>
+</section>
+
+<style>
+.eng{background:var(--k2)}
+.eng ul{list-style:none;margin:clamp(28px,4vw,48px) 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+.eng li{background:var(--k);padding:22px 20px;font:600 clamp(19px,2vw,26px)/1.1 "Pixelify Sans",monospace}
+.eng small{display:block;font:500 15px/1.4 Figtree,sans-serif;color:var(--m);margin-top:6px}
+.eng .yer{color:var(--g)}.eng .pl{background:var(--o);color:var(--on)}.eng .pl small{color:inherit}
+@media(max-width:860px){.eng ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="eng" style="padding-bottom:150px">
+  <div class="in">
+    <div class="cap"><h2 data-t="h2d">Modelini sen seç</h2><p data-t="p2d">Kendi bilgisayarında çalışan bir model, kendi API anahtarın ya da Claude planın.</p></div>
+    <ul>
+      <li class="yer">Ollama<small data-t="loc">bilgisayarında</small></li><li class="yer">Lumen<small data-t="loc">bilgisayarında</small></li><li class="pl">Claude Code<small data-t="plan">Claude planınla</small></li><li>OpenAI<small data-t="key">API anahtarı</small></li>
+      <li>Anthropic<small data-t="key">API anahtarı</small></li><li>Gemini<small data-t="key">API anahtarı</small></li><li>Groq<small data-t="key">API anahtarı</small></li><li>DeepSeek<small data-t="key">API anahtarı</small></li>
+      <li>Mistral<small data-t="key">API anahtarı</small></li><li>xAI<small data-t="key">API anahtarı</small></li><li>OpenRouter<small data-t="key">API anahtarı</small></li><li style="color:var(--o)"><span data-t="th">Dokuz tema</span><small data-t="thd">terminalin sana benzesin</small></li>
+    </ul>
+  </div>
+  <svg class="dis" data-c="#ff9d2e" aria-hidden="true"></svg>
+</section>
+
+<style>
+.end .in{display:grid;grid-template-columns:minmax(0,7fr) auto;gap:32px 48px;align-items:center}
+.end h2{font-size:clamp(36px,6vw,68px)}
+.end p{font-size:19px;margin-top:18px;max-width:46ch}
+.foot{border-top:3px solid var(--on);margin-top:clamp(48px,6vw,88px)!important;padding-top:20px;font-size:15px}
+.end .foot{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 24px}
+@media(max-width:760px){.end .in{grid-template-columns:minmax(0,1fr)}.end .btn{justify-self:start}}
+</style>
+<footer class="or end" style="padding-bottom:36px">
+  <div class="in">
+    <div><h2 data-t="h2e">Kodu açık, kurulumu tek komut</h2><p data-t="p2e">Windows, Linux ve macOS'ta çalışır. Kurulum, kılavuz ve kaynak kod GitHub'da.</p></div>
+    <a class="btn" href="https://github.com/firexystudio-lang/Fynext"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.500 3 1 8l4.500 5 1.400-1.300L3.600 8l3.300-3.700zM10.500 3 9.100 4.300 12.400 8l-3.300 3.700 1.400 1.300L15 8z"/></svg><span data-t="btn">GitHub'da aç</span></a>
+  </div>
+  <div class="in foot"><span>FirexyTeam</span><span data-t="note">Videolar Fynext'in kendi arayüzünden. Sohbetler örnektir.</span><span data-t="lic">MIT lisansı</span></div>
+</footer>
+
+<script>
+{
+const clips=['bilgisayar','ses','guven','plan','ajan','geri'];
+document.getElementById('clips').innerHTML=clips.map((f,i)=>`<article><video class="win" width="1280" height="678" src="${f}.mp4" poster="${f}.jpg" muted loop playsinline preload="none" data-l="c${i+1}"></video><h3 data-t="c${i+1}"></h3><p data-t="d${i+1}"></p></article>`).join('');
+// Dil: önce ziyaretçinin seçimi, yoksa cihazın dili, o da yoksa İngilizce
+const T={"tr":{"_":"Türkçe","h1":"Terminalinde yaşayan kodlama ajanı","p1":"Projeni okur, kodu yazar, testleri çalıştırır. Riskli bir şey yapmadan önce sana sorar.","btn":"GitHub'da aç","h2a":"Hatayı bulur, gösterir, düzeltir","p2a":"Ne istediğini yaz. Fynext değişikliği satır satır gösterir, onayını alır, sonra testleri çalıştırır.","h2b":"Yaptığı sayfayı kendi gözüyle görür","p2b":"Sayfayı masaüstü ve telefon boyutunda açar, bozuk duranı bulur, düzeltir ve bir daha bakar. Bu bizim testimizin kaydı.","h2c":"Bir terminalden fazlası","c1":"Bilgisayarını kullanır","d1":"“Not Defteri'ni aç, listeyi yaz” de, yapsın. Windows'ta çalışır, her program için önce sana sorar.","c2":"Sesinle çalışır","d2":"Konuş, yazıya dökülsün ve iş başlasın. Türkçe anlar.","c3":"Riskli komutta durur","d3":"Dosya silen bir komutu kırmızıyla gösterir. “Hayır” seçili gelir.","c4":"Önce planlar","d4":"Plan modunda her şeyi okur, hiçbir şeye dokunmaz. Beğenirsen uygular.","c5":"İşi bölüşür","d5":"Büyük işleri alt ajanlara dağıtır, kodu inceleyenler aynı anda çalışır.","c6":"Geri alır","d6":"Beğenmedin mi? Eski mesaja dön, dosyaların da o hâline gelsin.","h2d":"Modelini sen seç","p2d":"Kendi bilgisayarında çalışan bir model, kendi API anahtarın ya da Claude planın.","loc":"bilgisayarında","plan":"Claude planınla","key":"API anahtarı","th":"Dokuz tema","thd":"terminalin sana benzesin","h2e":"Kodu açık, kurulumu tek komut","p2e":"Windows, Linux ve macOS'ta çalışır. Kurulum, kılavuz ve kaynak kod GitHub'da.","note":"Videolar Fynext'in kendi arayüzünden. Sohbetler örnektir.","lic":"MIT lisansı","lng":"Dil","desc":"Fynext, terminalinde çalışan yapay zekâ kodlama ajanı."},
+"en":{"_":"English","h1":"The coding agent that lives in your terminal","p1":"It reads your project, writes the code, and runs the tests. Before anything risky, it asks you.","btn":"Open on GitHub","h2a":"Finds the bug, shows it, fixes it","p2a":"Say what you want. Fynext shows the change line by line, waits for your yes, then runs the tests.","h2b":"Sees the page it builds","p2b":"It opens the page at desktop and phone size, finds what looks broken, fixes it, and looks again. This is a recording of our own test.","h2c":"More than a terminal","c1":"Uses your computer","d1":"Say “open Notepad and write the list” and it does. Works on Windows and asks you once for each program.","c2":"Works by voice","d2":"Speak, watch it turn into text, and the work begins. It understands many languages.","c3":"Stops at risky commands","d3":"A command that deletes files is shown in red, with “No” already selected.","c4":"Plans first","d4":"In plan mode it reads everything and touches nothing. If you like the plan, it goes ahead.","c5":"Shares the work","d5":"Large jobs go to sub-agents, and those that review code work at the same time.","c6":"Takes it back","d6":"Not happy? Go back to an earlier message and your files return with it.","h2d":"You choose the model","p2d":"A model on your own computer, your own API key, or your Claude plan.","loc":"on your computer","plan":"with your Claude plan","key":"API key","th":"Nine themes","thd":"make the terminal yours","h2e":"Open source, installed with one command","p2e":"Runs on Windows, Linux, and macOS. Setup, guide, and source code are on GitHub.","note":"The videos show Fynext’s own interface. The chats are examples in Turkish.","lic":"MIT license","lng":"Language","desc":"Fynext, the AI coding agent for your terminal."},
+"de":{"_":"Deutsch","h1":"Der Coding-Agent in deinem Terminal","p1":"Er liest dein Projekt, schreibt den Code und führt die Tests aus. Vor allem Riskanten fragt er dich.","btn":"Auf GitHub öffnen","h2a":"Findet den Fehler, zeigt ihn, behebt ihn","p2a":"Sag, was du brauchst. Fynext zeigt die Änderung Zeile für Zeile, wartet auf dein Ja und startet dann die Tests.","h2b":"Sieht die Seite, die er baut","p2b":"Er öffnet die Seite in Desktop- und Handygröße, findet, was kaputt aussieht, behebt es und schaut noch einmal hin. Das ist die Aufnahme unseres eigenen Tests.","h2c":"Mehr als ein Terminal","c1":"Bedient deinen Computer","d1":"Sag „Öffne den Editor und schreib die Liste“, und er tut es. Läuft unter Windows und fragt für jedes Programm einmal.","c2":"Hört auf deine Stimme","d2":"Sprich, sieh zu, wie Text daraus wird, und die Arbeit beginnt. Er versteht viele Sprachen.","c3":"Hält bei riskanten Befehlen an","d3":"Ein Befehl, der Dateien löscht, erscheint in Rot, und „Nein“ ist schon ausgewählt.","c4":"Plant zuerst","d4":"Im Planmodus liest er alles und ändert nichts. Gefällt dir der Plan, setzt er ihn um.","c5":"Teilt die Arbeit auf","d5":"Große Aufgaben gehen an Unteragenten, und wer Code prüft, arbeitet gleichzeitig.","c6":"Macht es rückgängig","d6":"Nicht zufrieden? Geh zu einer früheren Nachricht zurück, deine Dateien kommen mit.","h2d":"Du wählst das Modell","p2d":"Ein Modell auf deinem Computer, dein eigener API-Schlüssel oder dein Claude-Abo.","loc":"auf deinem Computer","plan":"mit deinem Claude-Abo","key":"API-Schlüssel","th":"Neun Designs","thd":"mach das Terminal zu deinem","h2e":"Offener Code, mit einem Befehl installiert","p2e":"Läuft unter Windows, Linux und macOS. Installation, Anleitung und Quellcode findest du auf GitHub.","note":"Die Videos zeigen die echte Oberfläche von Fynext. Die Chats sind Beispiele auf Türkisch.","lic":"MIT-Lizenz","lng":"Sprache","desc":"Fynext, der KI-Coding-Agent für dein Terminal."},
+"fr":{"_":"Français","h1":"L’agent de code qui vit dans votre terminal","p1":"Il lit votre projet, écrit le code et lance les tests. Avant toute action risquée, il vous demande.","btn":"Ouvrir sur GitHub","h2a":"Il trouve le bug, le montre, le corrige","p2a":"Dites ce que vous voulez. Fynext montre la modification ligne par ligne, attend votre accord, puis lance les tests.","h2b":"Il voit la page qu’il construit","p2b":"Il ouvre la page en taille ordinateur et téléphone, repère ce qui cloche, le corrige et regarde à nouveau. Voici l’enregistrement de notre propre test.","h2c":"Plus qu’un terminal","c1":"Il utilise votre ordinateur","d1":"Dites « ouvre le Bloc-notes et écris la liste », et c’est fait. Fonctionne sous Windows et demande une fois par programme.","c2":"Il travaille à la voix","d2":"Parlez, le texte s’affiche et le travail commence. Il comprend de nombreuses langues.","c3":"Il s’arrête devant le risque","d3":"Une commande qui supprime des fichiers s’affiche en rouge, avec « Non » déjà sélectionné.","c4":"Il planifie d’abord","d4":"En mode plan, il lit tout et ne touche à rien. Si le plan vous plaît, il l’applique.","c5":"Il partage le travail","d5":"Les grosses tâches vont à des sous-agents, et ceux qui relisent le code travaillent en même temps.","c6":"Il revient en arrière","d6":"Pas satisfait ? Revenez à un message précédent, vos fichiers suivent.","h2d":"Vous choisissez le modèle","p2d":"Un modèle sur votre ordinateur, votre propre clé API ou votre abonnement Claude.","loc":"sur votre ordinateur","plan":"avec votre abonnement Claude","key":"clé API","th":"Neuf thèmes","thd":"un terminal à votre image","h2e":"Code ouvert, installé en une commande","p2e":"Fonctionne sous Windows, Linux et macOS. Installation, guide et code source sont sur GitHub.","note":"Les vidéos montrent la vraie interface de Fynext. Les conversations sont des exemples en turc.","lic":"Licence MIT","lng":"Langue","desc":"Fynext, l’agent de code IA pour votre terminal."},
+"es":{"_":"Español","h1":"El agente de código que vive en tu terminal","p1":"Lee tu proyecto, escribe el código y ejecuta las pruebas. Antes de algo arriesgado, te pregunta.","btn":"Abrir en GitHub","h2a":"Encuentra el error, lo muestra, lo arregla","p2a":"Di lo que quieres. Fynext muestra el cambio línea por línea, espera tu sí y luego ejecuta las pruebas.","h2b":"Ve la página que construye","p2b":"Abre la página en tamaño de escritorio y de teléfono, encuentra lo que se ve mal, lo arregla y vuelve a mirar. Esta es la grabación de nuestra propia prueba.","h2c":"Más que una terminal","c1":"Usa tu ordenador","d1":"Di «abre el Bloc de notas y escribe la lista» y lo hace. Funciona en Windows y pregunta una vez por programa.","c2":"Trabaja con tu voz","d2":"Habla, mira cómo se convierte en texto y empieza el trabajo. Entiende muchos idiomas.","c3":"Se detiene ante el riesgo","d3":"Un comando que borra archivos aparece en rojo, con «No» ya seleccionado.","c4":"Primero planifica","d4":"En modo plan lo lee todo y no toca nada. Si te gusta el plan, lo aplica.","c5":"Reparte el trabajo","d5":"Las tareas grandes van a subagentes, y los que revisan código trabajan a la vez.","c6":"Lo deshace","d6":"¿No te convence? Vuelve a un mensaje anterior y tus archivos vuelven con él.","h2d":"Tú eliges el modelo","p2d":"Un modelo en tu ordenador, tu propia clave API o tu plan de Claude.","loc":"en tu ordenador","plan":"con tu plan de Claude","key":"clave API","th":"Nueve temas","thd":"haz tuya la terminal","h2e":"Código abierto, instalado con un comando","p2e":"Funciona en Windows, Linux y macOS. La instalación, la guía y el código están en GitHub.","note":"Los vídeos muestran la interfaz real de Fynext. Los chats son ejemplos en turco.","lic":"Licencia MIT","lng":"Idioma","desc":"Fynext, el agente de código con IA para tu terminal."},
+"pt":{"_":"Português","h1":"O agente de código que vive no seu terminal","p1":"Ele lê seu projeto, escreve o código e roda os testes. Antes de algo arriscado, pergunta a você.","btn":"Abrir no GitHub","h2a":"Encontra o erro, mostra e corrige","p2a":"Diga o que você quer. O Fynext mostra a mudança linha por linha, espera seu sim e então roda os testes.","h2b":"Vê a página que constrói","p2b":"Ele abre a página em tamanho de computador e de celular, encontra o que está quebrado, corrige e olha de novo. Esta é a gravação do nosso próprio teste.","h2c":"Mais que um terminal","c1":"Usa o seu computador","d1":"Diga “abra o Bloco de Notas e escreva a lista” e ele faz. Funciona no Windows e pergunta uma vez por programa.","c2":"Trabalha por voz","d2":"Fale, veja virar texto e o trabalho começa. Ele entende muitos idiomas.","c3":"Para diante do risco","d3":"Um comando que apaga arquivos aparece em vermelho, com “Não” já selecionado.","c4":"Planeja primeiro","d4":"No modo plano ele lê tudo e não mexe em nada. Se você gostar do plano, ele aplica.","c5":"Divide o trabalho","d5":"Tarefas grandes vão para subagentes, e os que revisam código trabalham ao mesmo tempo.","c6":"Desfaz","d6":"Não gostou? Volte a uma mensagem anterior e seus arquivos voltam junto.","h2d":"Você escolhe o modelo","p2d":"Um modelo no seu computador, sua própria chave de API ou seu plano Claude.","loc":"no seu computador","plan":"com seu plano Claude","key":"chave de API","th":"Nove temas","thd":"deixe o terminal com a sua cara","h2e":"Código aberto, instalado com um comando","p2e":"Funciona no Windows, Linux e macOS. Instalação, guia e código-fonte estão no GitHub.","note":"Os vídeos mostram a interface real do Fynext. As conversas são exemplos em turco.","lic":"Licença MIT","lng":"Idioma","desc":"Fynext, o agente de código com IA para o seu terminal."},
+"it":{"_":"Italiano","h1":"L’agente di programmazione che vive nel tuo terminale","p1":"Legge il progetto, scrive il codice ed esegue i test. Prima di qualcosa di rischioso, ti chiede.","btn":"Apri su GitHub","h2a":"Trova l’errore, lo mostra, lo corregge","p2a":"Di’ cosa vuoi. Fynext mostra la modifica riga per riga, aspetta il tuo sì e poi esegue i test.","h2b":"Vede la pagina che costruisce","p2b":"Apre la pagina in formato desktop e telefono, trova ciò che non va, lo corregge e ricontrolla. Questa è la registrazione del nostro test.","h2c":"Più di un terminale","c1":"Usa il tuo computer","d1":"Di’ “apri Blocco note e scrivi la lista” e lo fa. Funziona su Windows e chiede una volta per programma.","c2":"Lavora con la voce","d2":"Parla, guarda le parole diventare testo e il lavoro comincia. Capisce molte lingue.","c3":"Si ferma davanti al rischio","d3":"Un comando che elimina file appare in rosso, con “No” già selezionato.","c4":"Prima pianifica","d4":"In modalità piano legge tutto e non tocca nulla. Se il piano ti piace, lo applica.","c5":"Divide il lavoro","d5":"I lavori grandi vanno ai sotto-agenti, e chi controlla il codice lavora in contemporanea.","c6":"Torna indietro","d6":"Non ti convince? Torna a un messaggio precedente e i tuoi file tornano con lui.","h2d":"Scegli tu il modello","p2d":"Un modello sul tuo computer, la tua chiave API o il tuo piano Claude.","loc":"sul tuo computer","plan":"con il tuo piano Claude","key":"chiave API","th":"Nove temi","thd":"rendi tuo il terminale","h2e":"Codice aperto, installato con un comando","p2e":"Funziona su Windows, Linux e macOS. Installazione, guida e codice sorgente sono su GitHub.","note":"I video mostrano la vera interfaccia di Fynext. Le chat sono esempi in turco.","lic":"Licenza MIT","lng":"Lingua","desc":"Fynext, l’agente di programmazione IA per il tuo terminale."},
+"ru":{"_":"Русский","h1":"ИИ-программист прямо в вашем терминале","p1":"Он читает проект, пишет код и запускает тесты. Перед рискованным шагом спрашивает вас.","btn":"Открыть на GitHub","h2a":"Находит ошибку, показывает и исправляет","p2a":"Скажите, что нужно. Fynext покажет изменение строка за строкой, дождётся согласия и запустит тесты.","h2b":"Видит страницу, которую делает","p2b":"Открывает страницу в размере компьютера и телефона, находит, что сломано, исправляет и смотрит ещё раз. Это запись нашей проверки.","h2c":"Больше, чем терминал","c1":"Работает на вашем компьютере","d1":"Скажите «открой Блокнот и запиши список», и он сделает. Работает в Windows и один раз спрашивает о каждой программе.","c2":"Понимает голос","d2":"Говорите, речь станет текстом, и работа начнётся. Понимает много языков.","c3":"Останавливается перед риском","d3":"Команда, которая удаляет файлы, показана красным, и сразу выбрано «Нет».","c4":"Сначала составляет план","d4":"В режиме плана он всё читает и ничего не меняет. Понравится план, он его выполнит.","c5":"Делит работу","d5":"Большие задачи получают субагенты, а те, кто проверяет код, работают одновременно.","c6":"Возвращает назад","d6":"Не понравилось? Вернитесь к прошлому сообщению, и файлы вернутся вместе с ним.","h2d":"Модель выбираете вы","p2d":"Модель на вашем компьютере, свой ключ API или ваша подписка Claude.","loc":"на вашем компьютере","plan":"с подпиской Claude","key":"ключ API","th":"Девять тем","thd":"терминал на ваш вкус","h2e":"Открытый код, установка одной командой","p2e":"Работает в Windows, Linux и macOS. Установка, руководство и исходный код на GitHub.","note":"В видео показан настоящий интерфейс Fynext. Диалоги служат примерами, они на турецком.","lic":"Лицензия MIT","lng":"Язык","desc":"Fynext, ИИ-агент для программирования в терминале."},
+"ar":{"_":"العربية","h1":"وكيل البرمجة الذي يعيش في الطرفية","p1":"يقرأ مشروعك ويكتب الشيفرة ويشغّل الاختبارات. وقبل أي خطوة خطرة يسألك.","btn":"افتح على GitHub","h2a":"يجد الخطأ ويعرضه ويصلحه","p2a":"قل ما تريد. يعرض Fynext التغيير سطرًا بسطر، وينتظر موافقتك، ثم يشغّل الاختبارات.","h2b":"يرى الصفحة التي يبنيها","p2b":"يفتح الصفحة بحجم الحاسوب والهاتف، ويجد ما يبدو معطوبًا، ويصلحه ثم ينظر مرة أخرى. هذا تسجيل لاختبارنا.","h2c":"أكثر من مجرد طرفية","c1":"يستخدم حاسوبك","d1":"قل «افتح المفكرة واكتب القائمة» فيفعل. يعمل على Windows ويسألك مرة واحدة لكل برنامج.","c2":"يعمل بصوتك","d2":"تكلّم فيتحول كلامك إلى نص ويبدأ العمل. يفهم لغات كثيرة.","c3":"يتوقف عند الأوامر الخطرة","d3":"الأمر الذي يحذف الملفات يظهر بالأحمر، ويكون خيار «لا» محددًا مسبقًا.","c4":"يخطط أولًا","d4":"في وضع التخطيط يقرأ كل شيء ولا يغيّر شيئًا. إن أعجبتك الخطة نفّذها.","c5":"يوزّع العمل","d5":"تذهب المهام الكبيرة إلى وكلاء فرعيين، ويعمل من يراجعون الشيفرة في الوقت نفسه.","c6":"يتراجع","d6":"لم يعجبك؟ ارجع إلى رسالة سابقة فتعود ملفاتك معها.","h2d":"أنت تختار النموذج","p2d":"نموذج على حاسوبك، أو مفتاح API خاص بك، أو اشتراكك في Claude.","loc":"على حاسوبك","plan":"باشتراك Claude","key":"مفتاح API","th":"تسع سمات","thd":"اجعل الطرفية على ذوقك","h2e":"مفتوح المصدر، ويُثبَّت بأمر واحد","p2e":"يعمل على Windows وLinux وmacOS. التثبيت والدليل والشيفرة المصدرية على GitHub.","note":"تعرض المقاطع واجهة Fynext الحقيقية. المحادثات أمثلة باللغة التركية.","lic":"رخصة MIT","lng":"اللغة","desc":"Fynext، وكيل البرمجة بالذكاء الاصطناعي في الطرفية."},
+"zh":{"_":"中文","h1":"住在终端里的编程智能体","p1":"它读懂你的项目，编写代码，运行测试。做有风险的事之前，会先问你。","btn":"在 GitHub 上打开","h2a":"找到错误，给你看，然后修好","p2a":"说出你的需求。Fynext 逐行展示改动，等你同意后再运行测试。","h2b":"亲眼看到自己做的页面","p2b":"它以电脑和手机尺寸打开页面，找出显示不正常的地方，修好后再看一遍。这是我们自己测试的录像。","h2c":"不只是终端","c1":"操作你的电脑","d1":"说“打开记事本，写下清单”，它就照做。支持 Windows，每个程序都会先问你一次。","c2":"听你的声音","d2":"开口说话，语音变成文字，工作随即开始。它能听懂多种语言。","c3":"遇到危险命令会停下","d3":"删除文件的命令以红色显示，并且默认选中“否”。","c4":"先做计划","d4":"在计划模式下，它只阅读，不做任何改动。你满意后，它才动手。","c5":"分工合作","d5":"大任务交给子智能体，负责检查代码的会同时工作。","c6":"可以撤回","d6":"不满意？回到之前的消息，文件也会一起恢复。","h2d":"模型由你选","p2d":"你电脑上的模型、你自己的 API 密钥，或你的 Claude 订阅。","loc":"在你的电脑上","plan":"使用 Claude 订阅","key":"API 密钥","th":"九种主题","thd":"让终端更像你","h2e":"开源，一条命令即可安装","p2e":"支持 Windows、Linux 和 macOS。安装方法、指南和源代码都在 GitHub 上。","note":"视频展示的是 Fynext 的真实界面。对话为土耳其语示例。","lic":"MIT 许可证","lng":"语言","desc":"Fynext，终端里的 AI 编程智能体。"},
+"ja":{"_":"日本語","h1":"ターミナルに住むコーディングエージェント","p1":"プロジェクトを読み、コードを書き、テストを実行します。危険な操作の前には、必ず確認します。","btn":"GitHub で開く","h2a":"バグを見つけ、見せて、直す","p2a":"やりたいことを伝えるだけ。Fynext は変更を一行ずつ見せ、了承を得てからテストを実行します。","h2b":"作ったページを自分の目で見る","p2b":"パソコンとスマホのサイズでページを開き、崩れた部分を見つけて直し、もう一度確認します。これは私たちのテストの録画です。","h2c":"ただのターミナルではない","c1":"パソコンを操作する","d1":"「メモ帳を開いてリストを書いて」と言えば実行します。Windows で動き、プログラムごとに一度確認します。","c2":"声で動く","d2":"話せば文字になり、作業が始まります。多くの言語を理解します。","c3":"危険なコマンドで止まる","d3":"ファイルを消すコマンドは赤く表示され、最初から「いいえ」が選ばれています。","c4":"まず計画する","d4":"プランモードではすべてを読み、何も変更しません。計画が気に入れば実行します。","c5":"仕事を分担する","d5":"大きな作業はサブエージェントに分け、コードを調べる担当は同時に動きます。","c6":"元に戻す","d6":"気に入らなければ、前のメッセージに戻れます。ファイルも一緒に戻ります。","h2d":"モデルはあなたが選ぶ","p2d":"自分のパソコンで動くモデル、自分の API キー、または Claude のプラン。","loc":"自分のパソコンで","plan":"Claude のプランで","key":"API キー","th":"九つのテーマ","thd":"自分好みのターミナルに","h2e":"オープンソース、コマンド一つで導入","p2e":"Windows、Linux、macOS で動きます。導入方法、ガイド、ソースコードは GitHub にあります。","note":"動画は Fynext の実際の画面です。会話はトルコ語の例です。","lic":"MIT ライセンス","lng":"言語","desc":"Fynext、ターミナルで動く AI コーディングエージェント。"}};
+const pick=document.getElementById('lang');
+pick.innerHTML=Object.entries(T).map(([k,v])=>`<option value="${k}" lang="${k}">${v._}</option>`).join('');
+const show=k=>{const t=T[k],d=document.documentElement;d.lang=k;d.dir=k==='ar'?'rtl':'ltr';pick.value=k;pick.setAttribute('aria-label',t.lng);
+ for(const e of document.querySelectorAll('[data-t]'))e.textContent=t[e.dataset.t];
+ for(const e of document.querySelectorAll('[data-l]'))e.setAttribute('aria-label',t[e.dataset.l]);
+ document.querySelector('meta[name=description]').content=t.desc};
+let saved='';try{saved=localStorage.getItem('fynext-dil')||''}catch{}
+show(Object.hasOwn(T,saved)?saved:(navigator.languages||[navigator.language||'']).map(l=>l.toLowerCase().split('-')[0]).find(l=>Object.hasOwn(T,l))||'en');
+pick.addEventListener('change',()=>{show(pick.value);try{localStorage.setItem('fynext-dil',pick.value)}catch{}});
+// Piksel piksel dağılan bölüm geçişleri
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+for(const s of document.querySelectorAll('.dis')){const n=120,r=6;let h='';for(let y=0;y<r;y++)for(let x=0;x<n;x++)if(rnd()<((y+1)/r)**1.6)h+=`M${x} ${y}h1.02v1.02h-1.02z`;s.setAttribute('viewBox',`0 0 ${n} ${r}`);s.setAttribute('preserveAspectRatio','xMidYMax slice');s.innerHTML=`<path d="${h}" fill="${s.dataset.c}"/>`}
+// Logodaki gibi uçuşan harfler
+document.getElementById('rain').innerHTML=Array.from({length:70},()=>[rnd()*100,rnd()*96]).filter(([x,y])=>x>47||y<14||y>84).map(([x,y])=>`<i style="left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;--x:${(rnd()*80-40).toFixed()}px;--y:${(rnd()*50-25).toFixed()}px;opacity:${(.35+rnd()*.5).toFixed(2)};animation-delay:-${(rnd()*9).toFixed(1)}s">${'FYNEXT0123456789KLRSZ'[rnd()*21|0]}</i>`).join('');
+// Videolar yalnız ekrandayken oynar; hareket istemeyene düğmelerle durur
+const vids=[...document.querySelectorAll('video')],calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(calm)vids.forEach(v=>v.controls=true);
+else{const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.play().catch(()=>{e.target.controls=true});else e.target.pause()}),{threshold:.3});vids.forEach(v=>io.observe(v))}
+}
+</script>
+</body>
+</html>
