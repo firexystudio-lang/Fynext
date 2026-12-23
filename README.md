@@ -35,7 +35,7 @@ It is an open-source solution that runs securely on your computer.
 | :-- | :-- |
 | **Intelligent Code Analysis** | Analyzes your codebase and provides suggestions for improvement. |
 | **Project Management** | Understands and organizes your project’s file structure. |
-| **Local Execution** | All processing happens locally; your data never leaves your machine. |
+| **Local Execution** | With Ollama or Lumen everything runs on your machine. Cloud providers are optional and send your messages to the provider you choose. |
 | **Lumen engine** | Run quantized GGUF models locally with llama.cpp, without requiring Ollama. |
 | **Direct API providers** | Connect to OpenAI, Claude, Gemini, Groq, DeepSeek, Mistral, xAI, or OpenRouter with streaming and tool calling. |
 | **Fast Processing** | Runs fast thanks to optimized performance. |
@@ -44,8 +44,17 @@ It is an open-source solution that runs securely on your computer.
 | **Workspace Mentions** | Attach files to the conversation with `@path` suggestions. |
 | **Shell Passthrough** | Run local commands directly with `!command`. |
 | **Undo / Redo** | Track file changes and reverse them with `/undo` and `/redo`. |
-| **Themes & Diff View** | Five built-in themes and colored git diffs. |
-| **Collapsible Code** | Keep assistant code compact; click a highlighted filename inline to view or hide its contents. |
+| **Themes & Diff View** | Nine built-in themes and colored git diffs. |
+| **Readable Code** | Syntax-highlighted code blocks; short ones open, long ones collapse. Click a header to toggle or copy it. |
+| **Permissions** | Every command and every change to an existing file is shown first, with a diff. Allow it once, always allow it in this folder, or decline and say what to do instead. |
+| **Live Task List** | Longer jobs show their steps, elapsed time, and live command output. |
+| **Steering** | Keep typing while Fynext works; follow-ups join the task at the next step. |
+| **Rewind** | Go back to an earlier message and restore the files as they were (`/rewind` or `Esc Esc`). |
+| **MCP Servers** | Add tools such as GitHub, a database, or a browser from any MCP server, local or over HTTP. |
+| **Sub-Agents** | Large tasks are split up; agents that only read run at the same time and report back. |
+| **Background Commands** | Dev servers and watchers keep running while Fynext reads their output. |
+| **Images** | Attach a screenshot with `@shot.png`, `Alt+V`, or by pasting its path. |
+| **Custom Commands** | Turn a Markdown file in `.fynext/commands/` into your own slash command. |
 | **Compact & Export** | Summarize context with `/compact`, export chats with `/export`. |
 | **Fynext Ported ESP32** | Drive an ESP32-2432S028 robot face with animated eyes and expressions over USB serial. |
 
@@ -81,7 +90,25 @@ Touch makes the robot look at your finger.
 | `/editor [file]` | Open a file in the configured editor. |
 | `/init [--force]` | Create or refresh `AGENTS.md` for the workspace. |
 | `/keybind [action key]` | Show or change TUI key bindings. |
-| `/history`, `/new`, `/clear`, `/exit` | Manage conversations and the session. |
+| `/permissions [ask\|edits\|auto\|reset]` | Choose what may run without asking. |
+| `/resume`, `/history`, `/new`, `/clear`, `/exit` | Manage conversations and the session. |
+| `/rewind` | Go back to an earlier message and restore files. |
+| `/context` | Show what fills the context window. |
+| `/doctor` | Check the engine, API key, model, Git, and terminal. |
+| `/mcp [add\|remove\|reconnect]` | Connect and manage MCP servers. |
+| `/jobs` | Show or stop background commands. |
+| `/image` | Attach the picture on the clipboard (`Alt+V`). |
+| `/commands` | List your own commands. |
+| `/skills` | List skills, or create one. |
+| `/voice` | Speak instead of typing. |
+| `/computer` | Computer mode: Fynext uses your desktop on command. |
+| `/preview` | Open a page of this project in your browser. |
+| `/budget` | Show costs, or set a daily limit. |
+| `/check` | Check types and lint after every change. |
+| `/remember <rule>` | Save a project rule to `AGENTS.md`. |
+| `/code auto\|collapsed` | Choose how code blocks open. |
+| `/mouse on\|off` | Turn the mouse off to select text normally. |
+| `/shortcuts` | Show every keyboard shortcut (or press `?`). |
 
 ### TUI shortcuts
 
@@ -89,15 +116,182 @@ Touch makes the robot look at your finger.
 | :-- | :-- |
 | `Enter` | Send the prompt. |
 | `Tab` | Switch between Plan and Build modes. |
+| `Shift+Tab` | Cycle permissions: ask, auto-accept edits, auto-approve. |
+| `Esc` | Stop the running task. |
+| `Esc Esc` | Clear the message, or rewind. |
+| `Ctrl+R` | Search earlier messages. |
+| `Ctrl+G` | Write the message in your editor. |
 | `Alt+Enter` / `Ctrl+J` | Insert a new line. |
 | `Ctrl+P` / `Ctrl+N` | Open the command palette. |
 | `Ctrl+Up` / `Ctrl+Down` | Walk through input history. |
-| `Ctrl+T` | Toggle thinking details. |
+| `Ctrl+T` | Expand or collapse tool output. |
 | `Ctrl+Y` | Copy the last code block to the clipboard. |
 | `Ctrl+O` | Start a new conversation. |
 | `Ctrl+L` | Redraw the screen. |
 | `Ctrl+C` | Stop the running task; press twice to exit when idle. |
 | `!command` | Run a shell command from the prompt. |
+
+### Permissions
+
+| Mode | Runs without asking | Asks |
+| :-- | :-- | :-- |
+| `ask` (default) | Reading, searching, new files in the workspace | Commands, changes to existing files, moving, deleting |
+| `edits` | The above, plus edits in the workspace | Commands, deleting |
+| `auto` | Almost everything | Risky actions |
+| Plan mode | Reading and a short list of read-only commands | Those commands (in `ask` and `edits`) |
+
+Risky actions ask in every mode and are never offered as "always allow":
+deleting recursively, discarding Git work, force-pushing, running downloaded
+code, elevated privileges, writing outside the workspace or into `.git`, and
+opening addresses on your local network. Commands you always allow are stored
+per folder in your own settings, never in the project.
+
+### MCP servers
+
+```text
+/mcp add files npx -y @modelcontextprotocol/server-filesystem .
+/mcp add docs https://example.com/mcp
+/mcp
+```
+
+Servers you add are stored in your Fynext settings under `mcpServers`, where
+you can also set `env` or `headers`; `${NAME}` is replaced by an environment
+variable. A project can list servers in `.mcp.json`. Fynext shows the exact
+command and asks before it starts one of those, and asks again when it changes.
+
+Every MCP tool asks before it runs unless you allow that tool in that folder.
+MCP tools are not available in Plan mode. Servers that need an OAuth sign-in
+are not supported yet; use a token in `headers`.
+
+### Images
+
+Images work with cloud models that can see and with Ollama vision models.
+Lumen models receive only the text. PNG, JPEG, GIF, and WebP up to 5 MB.
+
+### Custom commands
+
+Save `.fynext/commands/release.md` (or `commands/release.md` next to your
+Fynext settings for all projects) and run `/release 1.2.0`:
+
+```markdown
+---
+description: Prepare a release
+---
+Update the version to $1, add a changelog entry, and run the tests. Notes: $ARGUMENTS
+```
+
+### Checks after changes
+
+Fynext parses each JavaScript or JSON file it changes and tells the model at
+once when it is broken. It can also run the tools your project already uses:
+`tsc`, `eslint`, `ruff`, `go vet`, and `cargo check`. They run code and settings
+of the project, so Fynext asks once per folder. Change it with `/check on` and
+`/check off`.
+
+### Seeing pages
+
+After building or changing a page, the model can look at it with `page_view`:
+Fynext opens the file or your local dev server in a hidden window of Chrome,
+Edge, Brave, or Chromium with an empty profile, takes desktop and mobile
+screenshots, and collects errors. It asks before the first time. The model needs
+to support images; others still get the list of problems. `/preview` opens the
+page in your own browser.
+
+### Speech
+
+`/voice` turns the microphone on: speak, and Fynext writes your words into the
+box and sends them after a short pause. Type anything to keep a message from
+being sent. F2 writes one spoken message into the box without sending it.
+
+- Say "durdur" or "stop" to stop the task, "hayır" or "no" to decline a question,
+  and "dinlemeyi kapat" or "stop listening" to turn the microphone off. A yes
+  always needs the keyboard, because anyone in the room could say it.
+- The first time, choose who writes down your words; `/voice engine` changes it.
+  Google Gemini, OpenAI, and Groq need no download, only a key (the same one as in
+  `/apikey`). They receive the sound of what you say, not the silence between, and
+  may charge for it; `/budget` does not count this.
+- "This computer" uses Whisper: private, free, and offline after one download
+  (about 560 MB, or 1 GB on disk).
+- This works with every model engine. Claude takes no sound from other programs,
+  so with `/engine claude-code` one of these listens and Claude answers.
+- The language follows your system; change it with `/voice en` or `/voice tr`.
+  `"voiceModel": "small"` in the settings picks a model that needs less memory.
+
+### Computer mode (Windows)
+
+`/computer` (or `/cc`) switches to a mode of its own next to BUILD and PLAN. In it
+Fynext only does what you say on this computer: it sees the screen, opens apps,
+clicks, and types. Just say "open Firefox" or "write a shopping list in Notepad".
+It has no access to files, commands, or your project there, and the coding modes
+have none to your desktop. Tab leaves the mode and comes back; `/computer off`
+ends it.
+
+- It is off by default, and Fynext asks once for each new program, in every
+  permission mode. In programs that can start others, such as Windows Explorer or
+  VS Code, each text, key, and double click needs a yes.
+- Terminals, password managers, the registry editor, the task manager, and
+  Windows security windows are off limits. Password fields are never filled in.
+- Screenshots go to the model you use, so close private windows first.
+- It waits while you use the mouse or keyboard. Push the mouse into the top left
+  corner of the screen to stop at once, or type `/computer off`.
+- Programs that run as administrator do not accept its input.
+
+### Costs
+
+The status line shows the estimated cost of this session for API engines.
+`/budget` shows today and the last seven days, and `/budget 5` sets a daily limit
+of five dollars, after which Fynext asks before going on. Prices come from
+OpenRouter's public list, which is downloaded once a day when an API engine is
+in use; set your own in the settings, in dollars per million tokens:
+`"prices": { "my-model": { "input": 1, "output": 4 } }`. These are estimates;
+the bill of your provider is what counts.
+
+### Remote MCP servers
+
+`/mcp add docs https://example.com/mcp` connects a remote server. If it wants a
+sign-in, run `/mcp login docs` and approve it in the browser; the token is kept
+in the credential store of your system, and `/mcp logout docs` deletes it. A
+server that does not register apps by itself needs a `"clientId"` in its entry
+in the settings. Prompts of a server appear as `/server:prompt`.
+
+### Skills
+
+A skill is a folder with a `SKILL.md` that explains how to do one kind of task.
+Fynext shows the model only the names and descriptions; the model loads the
+instructions when a request matches. You can also run a skill yourself with
+`/name`. `/skills` lists them and `/skills new <name>` creates one.
+
+```markdown
+---
+name: release-notes
+description: Writes release notes. Use when the user asks for a changelog or a release.
+---
+1. Read the commits since the last tag.
+2. Group them as described in reference/style.md.
+```
+
+| Folder | Available in |
+| :-- | :-- |
+| `.fynext/skills/`, `.claude/skills/`, `.agents/skills/` | this project |
+| `skills/` next to your Fynext settings, `~/.claude/skills/`, `~/.agents/skills/` | every project |
+
+Skills made for Claude Code work as they are. Scripts in a skill run through
+`shell_exec`, so they need the usual approval, and `allowed-tools` in a skill
+does not lift it. Add `disable-model-invocation: true` for a skill that only you
+may start. Small local models see a skill when the request names it.
+
+### Scripts and one-shot tasks
+
+```bash
+fynext "explain this project"        # open with a first message
+fynext -p "summarize src/" --plan    # print the answer and exit
+fynext -p "list TODOs" --json        # machine-readable result
+fynext --continue                    # carry on in this folder
+fynext doctor                        # check the installation
+```
+
+Without a terminal nobody can approve anything, so actions that need approval
+are declined.
 
 ## Possible Additions
 
@@ -196,6 +390,23 @@ Supported provider IDs and environment variables:
 | Mistral | `mistral` | `MISTRAL_API_KEY` |
 | xAI Grok | `xai` | `XAI_API_KEY` |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` |
+
+#### Claude subscription (`claude-code`)
+
+`/engine claude-code` uses the official [Claude Code](https://code.claude.com/docs/en/setup)
+program installed on your computer, with your own Claude plan. Claude Code
+signs in by itself; Fynext never reads or stores that login. Type `/login` in
+Fynext to open its sign-in in the browser, or create a token with `claude setup-token` and set it for
+Claude Code:
+
+```powershell
+setx CLAUDE_CODE_OAUTH_TOKEN "your-token"
+```
+
+Open a new terminal afterwards. Fynext's own tools, approvals, and diffs are
+used; the tools of Claude Code are switched off. A subscription token is not an
+API key and cannot be entered with `/apikey`. Usage follows the terms and limits
+of your Claude plan.
 
 `FYNEXT_API_KEY` can be used as a fallback for the currently selected provider.
 Keys entered with `/apikey` are stored in the operating system credential

@@ -1,7 +1,9 @@
 'use strict';
 
 const toolSupportCache = new Map();
+const visionCache = new Map();
 const apiProviders = require('./api-providers');
+const { loadImages, imageNote } = require('./images');
 
 async function* readLines(body) {
   const decoder = new TextDecoder();
@@ -266,6 +268,9 @@ function toolCallSchema(tools) {
   };
 }
 
+const isDesktop = (tools) => tools.some((tool) => (tool.function || tool).name === 'computer');
+const DESKTOP_POLICY = 'TOOLS: The user gives commands for this computer. Call the computer function right away instead of announcing it or asking what it is for. For greetings, answer without a function. Never claim something was done when it was not.';
+
 function toolPolicyInstructions() {
   return [
     'TOOL POLICY & AUTONOMOUS EXECUTION:',
@@ -294,7 +299,7 @@ function toolInstructions(tools, structured = false) {
   });
   return [
     '',
-    toolPolicyInstructions(),
+    isDesktop(tools) ? DESKTOP_POLICY : toolPolicyInstructions(),
     structured
       ? 'You must call one tool now. Return exactly one JSON object with the keys "name" and "arguments". The name must be one of the available tools and arguments must match its parameters. Do not include prose or markdown.'
       : 'If a tool is needed, call it now. Use only this XML call format, with one block per call and no surrounding prose:',
@@ -314,24 +319,17 @@ function toolInstructions(tools, structured = false) {
   ].join('\n');
 }
 function withNativeToolInstructions(messages, tools, forceTool = false) {
-  const toolDescriptions = (tools || []).map((tool) => {
-    const fn = tool.function || tool;
-    if (!fn || !fn.name) return '';
-    const props = (fn.parameters && fn.parameters.properties) || {};
-    const paramNames = Object.keys(props);
-    const paramStr = paramNames.length ? ` (parameters: ${paramNames.join(', ')})` : '';
-    return `- ${fn.name}${paramStr}: ${fn.description || ''}`;
-  }).filter(Boolean);
-
   const names = tools.map((tool) => {
     const fn = tool.function || tool;
     return fn.name;
   }).filter(Boolean);
+  // The runtime already sends names, descriptions and schemas; repeating them
+  // here would use up a small context.
   const instruction = [
-    toolPolicyInstructions(),
+    isDesktop(tools) ? DESKTOP_POLICY : 'TOOLS: For work on this project call a function right away instead of announcing it. Read a file before editing it. For greetings and general questions, answer without a function. Never claim a function ran when it did not.',
     forceTool
       ? `You must call one available function now. Choose only from: ${names.join(', ')}.`
-      : `Available functions:\n${toolDescriptions.join('\n')}\nUse an available function whenever needed to inspect files, edit code, run commands, or search. The function schemas and descriptions are provided by the chat runtime.`,
+      : `Available functions: ${names.join(', ')}.`,
     'After the function results are returned, continue the task and report only verified findings or changes. Keep the final answer concise and in the user\'s language.'
   ].join('\n');
   let injected = false;
@@ -359,6 +357,14 @@ function withToolInstructions(messages, tools, structured = false) {
   return out;
 }
 
+/** Cloud providers decide per request; local models report what they can do. */
+async function supportsImages(cfg) {
+  if (apiProviders.getProvider(cfg.provider)) return true;
+  if (cfg.provider === 'lumen') return false;
+  await modelSupportsTools(cfg);
+  return visionCache.get(cfg.model) === true;
+}
+
 async function modelSupportsTools(cfg) {
   if (apiProviders.getProvider(cfg.provider)) return true;
   if (cfg.provider === 'lumen') return false;
@@ -375,6 +381,7 @@ async function modelSupportsTools(cfg) {
     if (res.ok) {
       const j = await res.json();
       supported = Array.isArray(j.capabilities) && j.capabilities.includes('tools');
+      visionCache.set(key, Array.isArray(j.capabilities) && j.capabilities.includes('vision'));
     }
   } catch (_) {
     supported = false;
@@ -385,7 +392,8 @@ async function modelSupportsTools(cfg) {
 
 function messageSize(message) {
   if (!message) return 0;
-  let size = String(message.content || '').length + 64;
+  // An image costs very roughly a thousand tokens.
+  let size = String(message.content || '').length + 64 + ((message.images || []).length * 4000);
   if (message.tool_calls) {
     try {
       size += JSON.stringify(message.tool_calls).length;
@@ -419,9 +427,40 @@ function compactToolGroup(group, available) {
     : message);
 }
 
-function trimMessages(cfg, messages) {
+/** Usable context in tokens. `numCtx` only describes local models. */
+function contextLimit(cfg) {
+  const provider = apiProviders.getProvider(cfg.provider);
+  if (provider) return Number(cfg.apiNumCtx) || provider.context || 128000;
+  return Number(cfg.numCtx) || 8192;
+}
+
+/**
+ * Trim for a local model: the tool definitions and the answer share the context
+ * with the conversation. Turkish text and code average under 3 characters a token.
+ */
+function trimForTools(cfg, messages, tools, contextSize) {
+  const limit = Number(contextSize) || contextLimit(cfg);
+  const answer = Math.min(Number(cfg.maxNewTokens) || 2048, Math.floor(limit / 4));
+  const toolChars = tools && tools.length ? JSON.stringify(tools).length + 1200 : 0;
+  const budget = Math.max(2500, Math.floor((limit - answer) * 2.7) - toolChars);
+  const list = Array.isArray(messages) ? messages : [];
+  const fitted = list.map((message, index) => (index === 0 && message.role === 'system'
+    ? { ...message, content: compactText(message.content, Math.floor(budget * 0.65)) }
+    : message));
+  const trimmed = trimMessages(cfg, fitted, budget);
+  // The newest message always stays, so a huge paste has to be shortened.
+  const last = trimmed[trimmed.length - 1];
+  const others = trimmed.slice(0, -1).reduce((total, message) => total + messageSize(message), 0);
+  const room = Math.max(1000, budget - others);
+  if (last && last.role === 'user' && String(last.content || '').length > room) {
+    trimmed[trimmed.length - 1] = { ...last, content: compactText(last.content, room) };
+  }
+  return trimmed;
+}
+
+function trimMessages(cfg, messages, maxChars) {
   if (!Array.isArray(messages) || messages.length < 2) return messages;
-  const budget = Math.max(4000, Math.floor((Number(cfg.numCtx) || 8192) * 3));
+  const budget = maxChars || Math.max(4000, Math.floor(contextLimit(cfg) * 3));
   const system = messages[0] && messages[0].role === 'system' ? messages[0] : null;
   const body = system ? messages.slice(1) : messages;
   const groups = [];
@@ -466,7 +505,11 @@ async function doRequest(cfg, messages, tools, signal, format) {
   const url = cfg.ollamaUrl.replace(/\/$/, '') + '/api/chat';
   const body = {
     model: cfg.model,
-    messages,
+    messages: messages.map(({ provider_meta: _meta, images: _images, ...message }) => {
+      if (!_images || !_images.length) return message;
+      if (!visionCache.get(cfg.model)) return { ...message, content: String(message.content || '') + imageNote({ images: _images }) };
+      return { ...message, images: loadImages({ images: _images }).images.map((image) => image.data) };
+    }),
     stream: true,
     keep_alive: cfg.keepAlive || '10m',
     options: {
@@ -496,7 +539,7 @@ async function doRequest(cfg, messages, tools, signal, format) {
 
 async function chat(cfg, messages, tools, onDelta, chatOptions = {}) {
   if (apiProviders.getProvider(cfg.provider)) {
-    return apiProviders.chat(cfg, messages, tools, onDelta, chatOptions);
+    return apiProviders.chat(cfg, trimMessages(cfg, messages), tools, onDelta, chatOptions);
   }
   if (cfg.provider === 'lumen') {
     return require('../lumen').chat(cfg, messages, tools, onDelta, chatOptions);
@@ -506,9 +549,10 @@ async function chat(cfg, messages, tools, onDelta, chatOptions = {}) {
   let structuredToolCall = chatOptions.structuredToolCall === true;
   const timeoutSignal = AbortSignal.timeout(Math.max(180, Number(cfg.requestTimeoutSec) * 60) * 1000);
   const signal = cfg.abortSignal ? AbortSignal.any([timeoutSignal, cfg.abortSignal]) : timeoutSignal;
+  if (messages.some((message) => message.images && message.images.length)) await supportsImages(cfg);
   let useNativeTools = !structuredToolCall && !!(tools && tools.length) && (await modelSupportsTools(cfg));
   if (forceTool && !useNativeTools) structuredToolCall = true;
-  const trimmed = trimMessages(cfg, messages);
+  const trimmed = trimForTools(cfg, messages, tools);
   let payload = trimmed;
   if (!useNativeTools && tools && tools.length) {
     payload = withToolInstructions(trimmed, tools, structuredToolCall);
@@ -687,12 +731,15 @@ async function warmup(cfg) {
 }
 
 module.exports = {
+  supportsImages,
   chat,
+  contextLimit,
   listModels,
   listAvailableModels,
   modelSupportsTools,
   warmup,
   trimMessages,
+  trimForTools,
   extractToolCalls,
   toolCallSchema,
   toolPolicyInstructions,

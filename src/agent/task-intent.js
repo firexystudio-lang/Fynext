@@ -89,6 +89,21 @@ function promisesWebSearch(text) {
   return UNFULFILLED_WEB_SEARCH_PROMISE.test(normalized);
 }
 
+// "I can't open your files" from a model that has file tools. This is about
+// capabilities only; a decision not to help with something harmful is not matched.
+const CAPABILITY_DENIAL = [
+  /\b(?:i|as an ai[^.]{0,40})\s+(?:can(?:no|')t|cannot|am (?:not able|unable) to|do(?:n't| not) have (?:the ability|a way|access)(?: to)?)\s+(?:directly\s+)?(?:to\s+)?(?:access|open|read|see|view|browse|search|run|execute|modify|edit|create|write|interact with)?\s*(?:to\s+)?(?:your|the|local|any)?\s*(?:local\s+)?(?:files?|file ?system|project|repository|codebase|code|workspace|computer|terminal|commands?|shell|internet|web|real-time)\b/,
+  /\bi (?:don't|do not) have (?:direct )?access to (?:your|the|local|any)?\s*(?:local\s+)?(?:files?|file ?system|project|repository|codebase|workspace|computer|terminal|internet|web)\b/,
+  /\bplease (?:paste|share|provide|upload) (?:the|your) (?:code|files?|contents?)\b/,
+  /\b(?:dosya\w*|proje\w*|kod\w*|bilgisayar\w*|terminal\w*|internet\w*|web\w*)\s+(?:dogrudan\s+)?(?:eris(?:emem|emiyorum|imim yok|im saglayamam)|goremem|goremiyorum|acamam|okuyamam|calistiramam|baglanamam)\b/
+];
+
+function deniesAvailableTools(text) {
+  if (!text || typeof text !== 'string' || text.length > 1500) return false;
+  const normalized = normalize(text).replace(/\u2019/g, "'");
+  return CAPABILITY_DENIAL.some((pattern) => pattern.test(normalized));
+}
+
 function requiresWorkspaceInspection(text) {
   return WORKSPACE_REFERENCE.test(normalize(text));
 }
@@ -111,11 +126,23 @@ function requiresImplementation(text) {
   return !DEEP_INSPECTION_REQUEST.test(normalized);
 }
 
+const DESKTOP_COMMAND =
+  /\b(?:ac|acar|acsana|aciver|acik\s+tut|kapat\w*|baslat\w*|durdur\w*|oynat\w*|cal|tikla\w*|bas|yaz\w*|gir|git|gec|don|gonder\w*|indir\w*|kaydir\w*|kaydet\w*|kucult\w*|buyut\w*|sec|kopyala\w*|yapistir\w*|close|start|stop|play|pause|click|press|type|go|scroll|switch|minimi[sz]e|maximi[sz]e|save|copy|paste|send|download)\b/;
+
+/** In COMPUTER mode: a command, not a greeting or a question. */
+function requiresDesktopAction(text) {
+  const normalized = normalize(text);
+  if (!normalized || INFORMATION_REQUEST.test(normalized)) return false;
+  return DESKTOP_COMMAND.test(normalized) || ACTION_REQUEST.test(normalized) || TURKISH_ACTION_REQUEST.test(normalized);
+}
+
 module.exports = {
+  requiresDesktopAction,
   requiresToolFollowThrough,
   requiresWebSearch,
   promisesWebSearch,
   requiresWorkspaceInspection,
   minimumInspectionReads,
-  requiresImplementation
+  requiresImplementation,
+  deniesAvailableTools
 };

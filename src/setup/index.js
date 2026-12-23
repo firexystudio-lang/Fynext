@@ -89,20 +89,29 @@ function ollamaBinary() {
 }
 
 function startOllama() {
-  const bin = ollamaBinary();
-  try {
-    const child = spawn(bin, ['serve'], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: process.env
-    });
-    child.on('error', () => {});
-    child.unref();
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const child = spawn(ollamaBinary(), ['serve'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: process.env
+      });
+      child.once('error', () => finish(false));
+      child.once('spawn', () => {
+        child.unref();
+        finish(true);
+      });
+    } catch (_) {
+      finish(false);
+    }
+  });
 }
 
 async function waitForOllama(cfg, seconds, onTick) {
@@ -133,7 +142,7 @@ async function pullModel(cfg, model, onProgress) {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Model indirilemedi (HTTP ${res.status}): ${text.slice(0, 300)}`);
+    throw new Error(`Could not download the model (HTTP ${res.status}): ${text.slice(0, 300)}`);
   }
   for await (const line of readLines(res.body)) {
     let event;
@@ -148,70 +157,75 @@ async function pullModel(cfg, model, onProgress) {
   }
 }
 
+/**
+ * Prepare the selected engine. Nothing here is fatal: every problem is passed
+ * to `warn`, so the UI always opens and another engine can be chosen. A model
+ * is never downloaded without the user asking for it.
+ */
 async function ensureReady(cfg, opts) {
   const options = opts || {};
   const log = options.log || ((line) => process.stdout.write(line + '\n'));
-  const tty = options.tty !== undefined ? options.tty : !!process.stdout.isTTY;
+  const warn = typeof options.warn === 'function' ? options.warn : log;
 
   if (cfg.provider === 'lumen') {
     const lumen = require('../lumen');
     const model = lumen.getModel(cfg.model);
     if (!model) {
-      throw new Error(`Unknown Lumen model "${cfg.model}". Choose a supported model with /models.`);
+      warn(`Unknown Lumen model "${cfg.model}". Choose one with /models.`);
+      return [];
     }
     if (!await lumen.isModelInstalled(cfg, model)) {
-      log(`Lumen model is not installed. Run /model ${model.id} to download it (${formatBytes(model.size)}).`);
+      warn(`${model.name} is not downloaded yet. Run /model ${model.id} to get it (${formatBytes(model.size)}).`);
     }
     return lumen.listModels(cfg);
   }
-  if (apiProviders.getProvider(cfg.provider)) {
+
+  const provider = apiProviders.getProvider(cfg.provider);
+  if (provider) {
+    let configured = false;
+    try {
+      configured = apiProviders.hasApiKey(cfg.provider, true);
+    } catch (err) {
+      warn(err.message);
+      return [];
+    }
+    if (!configured) {
+      warn(provider.noKey
+        ? 'Claude Code is not installed. Install it from https://code.claude.com/docs/en/setup, or pick another engine with /engine.'
+        : `${provider.label} needs an API key. Add it with /apikey ${cfg.provider}.`);
+    }
     return [];
   }
-  if (cfg.provider !== 'ollama') {
-    throw new Error(`Unsupported model provider: ${cfg.provider}`);
-  }
 
-  let models = await fetchTags(cfg, 3000);
+  let models = await fetchTags(cfg, 1500);
+  if (!models && !isLocalUrl(cfg)) {
+    warn(`Cannot reach Ollama at ${baseUrl(cfg)}. Check that the server is running and the URL is correct.`);
+    return [];
+  }
   if (!models) {
-    if (!isLocalUrl(cfg)) {
-      throw new Error(
-        `Cannot reach Ollama: ${baseUrl(cfg)}\nCheck that the remote server is running and the URL is correct.`
-      );
-    }
     log('Starting Ollama…');
-    if (!startOllama()) {
-      throw new Error(
-        'Could not start Ollama.\nInstall it from: https://ollama.com/download\nThen reopen the terminal or run "ollama serve".'
-      );
+    if (await startOllama()) {
+      models = await waitForOllama(cfg, Number(options.waitSeconds) > 0 ? Number(options.waitSeconds) : 10);
     }
-    let dots = 0;
-    models = await waitForOllama(cfg, 25, () => {
-      dots += 1;
-      if (!tty && dots % 10 === 0) log('Waiting for Ollama…');
-    });
-    if (!models) {
-      throw new Error(
-        'Ollama is not running.\nInstall it from: https://ollama.com/download\nThen reopen the terminal or run "ollama serve".'
-      );
-    }
+  }
+  if (!models) {
+    warn(
+      'Ollama is not running. Choose another engine with /engine lumen (local, no Ollama needed) ' +
+      'or /engine for a cloud provider, or install Ollama from https://ollama.com/download.'
+    );
+    return [];
   }
 
   if (!hasModel(models, cfg.model)) {
-    log(`Downloading model: ${cfg.model}`);
-    let last = '';
-    const render = (event) => {
-      const text = progressText(event);
-      if (text === last) return;
-      last = text;
-      if (tty) process.stdout.write('\r\x1b[2K' + text);
-      else log(text);
-    };
-    await pullModel(cfg, cfg.model, render);
-    if (tty) process.stdout.write('\r\x1b[2K');
-    log(`Model ready: ${cfg.model}`);
-    models = (await fetchTags(cfg, 5000)) || models.concat([cfg.model]);
+    if (models.length && !options.explicitModel) {
+      // Use what is already on the computer instead of downloading gigabytes.
+      const wanted = cfg.model;
+      cfg.model = models.find((name) => /coder|code/i.test(name)) || models[0];
+      warn(`${wanted} is not installed, so this session uses ${cfg.model}. Get it with /model ${wanted}.`);
+    } else {
+      warn(`${cfg.model} is not installed. Download it with /model ${cfg.model}, or pick another with /models.`);
+    }
   }
-
   return models;
 }
 

@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { isImagePath, rememberImage } = require('../ai/images');
 
 const MAX_ATTACHED_FILE_CHARS = 16000;
 const MAX_TOTAL_ATTACHED_CHARS = 40000;
@@ -15,6 +16,8 @@ function resolveMentions(workspace, text, options = {}) {
   // Match @filename, @dir/file.ext, @"path with spaces"
   const mentionRe = /(?:^|\s)@(?:"([^"]+)"|([^\s"',;?!()[\]{}<>]+))/g;
   const attached = [];
+  const images = [];
+  const problems = [];
   const foundPaths = new Set();
   let m;
 
@@ -40,7 +43,14 @@ function resolveMentions(workspace, text, options = {}) {
       const stat = fs.statSync(fullPath);
       const relPath = path.relative(workspace, fullPath).replace(/\\/g, '/');
 
-      if (stat.isFile()) {
+      if (stat.isFile() && isImagePath(fullPath)) {
+        try {
+          rememberImage(fullPath);
+          images.push({ path: fullPath });
+        } catch (err) {
+          problems.push(`${path.basename(fullPath)}: ${err.message}`);
+        }
+      } else if (stat.isFile()) {
         const raw = fs.readFileSync(fullPath, 'utf8');
         const clipped = raw.length > MAX_ATTACHED_FILE_CHARS
           ? raw.slice(0, MAX_ATTACHED_FILE_CHARS) + `\n… [${raw.length - MAX_ATTACHED_FILE_CHARS} chars truncated]`
@@ -71,7 +81,7 @@ function resolveMentions(workspace, text, options = {}) {
   }
 
   if (!attached.length) {
-    return { text: rawText, attached: [] };
+    return { text: rawText, attached: [], images, problems };
   }
 
   // Format context attachments
@@ -94,7 +104,9 @@ function resolveMentions(workspace, text, options = {}) {
   const enrichedText = `${rawText}\n\n${sections.join('\n\n')}`;
   return {
     text: enrichedText,
-    attached
+    attached,
+    images,
+    problems
   };
 }
 

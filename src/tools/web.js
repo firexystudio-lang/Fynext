@@ -169,14 +169,46 @@ async function webSearch(cfg, query, max, timeoutSec) {
   return ddgSearch(query, max, timeoutSec, cfg.abortSignal);
 }
 
-async function webFetch(cfg, url, maxChars, timeoutSec) {
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || host === 'localhost' || /\.(?:localhost|local|internal|lan|home)$/.test(host)) return true;
+  if (/^(?:::1?|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)$/.test(host)) return true;
+  const mapped = /^::ffff:(.+)$/.exec(host);
+  if (mapped) return true;
+  const parts = host.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return !host.includes('.') && !host.includes(':');
+  }
+  const [a, b] = parts;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+async function webFetch(cfg, url, maxChars, timeoutSec, approvePrivate) {
   let target = url;
-  if (!/^https?:\/\//i.test(target)) target = 'https://' + target;
-  const res = await fetch(target, {
-    redirect: 'follow',
-    headers: { 'User-Agent': UA, 'Accept-Language': 'tr,en;q=0.8' },
-    signal: timeoutSignal(timeoutSec, cfg.abortSignal)
-  });
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(target) || /^[\w.-]+:\d+(?:\/|$)/.test(target)) target = 'https://' + target;
+  const signal = timeoutSignal(timeoutSec, cfg.abortSignal);
+  let approved = false;
+  let res;
+  for (let hop = 0; ; hop += 1) {
+    const parsed = new URL(target);
+    if (!/^https?:$/.test(parsed.protocol)) throw new Error('Only http and https addresses can be fetched.');
+    // Checked on every redirect: a public page must not lead to a local service.
+    if (!approved && isPrivateHost(parsed.hostname)) {
+      if (typeof approvePrivate !== 'function') throw new Error('Local network addresses need approval.');
+      await approvePrivate(parsed.href);
+      approved = true;
+    }
+    res = await fetch(parsed.href, {
+      redirect: 'manual',
+      headers: { 'User-Agent': UA, 'Accept-Language': 'tr,en;q=0.8' },
+      signal
+    });
+    const location = res.status >= 300 && res.status < 400 && res.headers.get('location');
+    if (!location) break;
+    if (hop >= 5) throw new Error('Too many redirects.');
+    target = new URL(location, parsed.href).href;
+  }
   if (!res.ok) throw new Error(`Could not fetch web page: HTTP ${res.status} (${res.url || target})`);
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   const raw = await res.text();
@@ -187,7 +219,7 @@ async function webFetch(cfg, url, maxChars, timeoutSec) {
     text = text.slice(0, limit);
     truncated = true;
   }
-  return { finalUrl: res.url, status: res.status, contentType: ct, text, truncated };
+  return { finalUrl: res.url || target, status: res.status, contentType: ct, text, truncated };
 }
 
-module.exports = { htmlToText, stripTags, decodeEntities, webSearch, webFetch };
+module.exports = { htmlToText, stripTags, decodeEntities, webSearch, webFetch, isPrivateHost };

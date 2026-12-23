@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@napi-rs/keyring": "^2.1.2",
+    "cross-spawn": "^7.1.2",
     "node-llama-cpp": "3.22.2",
     "serialport": "^12.0.0"
   },
@@ -36,5 +37,8 @@
   "allowScripts": {
     "node-llama-cpp@3.22.2": true,
     "@serialport/bindings-cpp@12.0.1": true
+  },
+  "optionalDependencies": {
+    "sherpa-onnx-node": "2.0.4"
   }
 }

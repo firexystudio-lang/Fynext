@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { runGitSync } = require('../tools/process');
 
 const DEFAULT_EXCLUDES = new Set([
   '.git',
@@ -143,21 +143,16 @@ function readGitInfo(cfg) {
   }
 
   try {
-    const branch = execSync(
-      `git -C "${cfg.workspace}" symbolic-ref --short -q HEAD || git -C "${cfg.workspace}" rev-parse --short HEAD`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    ).trim() || 'detached';
-    const status = execSync(
-      `git -C "${cfg.workspace}" status --short --branch 2>NUL`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    ).trim() || 'No Git status';
-    const recentCommits = execSync(
-      `git -C "${cfg.workspace}" log --oneline -5 2>NUL`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-    ).trim();
+    const head = runGitSync(['symbolic-ref', '--short', '-q', 'HEAD'], cfg.workspace).stdout.trim() ||
+      runGitSync(['rev-parse', '--short', 'HEAD'], cfg.workspace).stdout.trim();
+    const status = runGitSync(['status', '--short', '--branch'], cfg.workspace);
+    if (status.code !== 0) throw new Error(status.stderr);
+    const log = runGitSync(['log', '--oneline', '-5'], cfg.workspace);
+    const recentCommits = log.code === 0 ? log.stdout.trim() : '';
     return {
-      branch,
-      status,
+      branch: head || 'detached',
+      status: status.stdout.trim() || 'No Git status',
+      changedFiles: status.stdout.split('\n').filter((line) => line && !line.startsWith('##')).length,
       recentCommits: recentCommits ? recentCommits.split(/\n+/).filter(Boolean) : []
     };
   } catch (_) {
@@ -237,37 +232,39 @@ function buildProjectMemoryText(memory) {
 }
 
 function reviewProject(cfg, memory) {
-  const files = (memory.fileList || []).slice(0, 120);
+  const files = (memory.fileList || []).slice(0, 200);
   const issues = [];
+  const code = /\.(?:c|cc|cpp|cs|css|go|h|html?|java|jsx?|kt|mjs|cjs|php|py|rb|rs|sh|sql|swift|tsx?|vue|svelte|ya?ml|json|env|toml|ini)$/i;
   const patterns = [
-    { regex: /eval\s*\(/i, label: 'eval() usage' },
-    { regex: /innerHTML\s*=/i, label: 'innerHTML assignment' },
-    { regex: /document\.write\s*\(|dangerouslySetInnerHTML/i, label: 'potentially unsafe DOM rendering' },
-    { regex: /child_process\.?exec|exec\s*\(/i, label: 'shell command execution' },
-    { regex: /TODO|FIXME|HACK|XXX/i, label: 'technical debt / flagged note' },
-    { regex: /password|secret|api[_-]?key|token/i, label: 'secret-like text' }
+    { regex: /(?:sk-[A-Za-z0-9_-]{20,}|AIza[\w-]{30,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/, label: 'possible leaked key', rank: 0 },
+    { regex: /(?:password|passwd|secret|api[_-]?key|token)["']?\s*[:=]\s*["'][^"'\s]{8,}["']/i, label: 'hard-coded secret-like value', rank: 0 },
+    { regex: /(?<![\w.])eval\s*\(/, label: 'eval() usage', rank: 1 },
+    { regex: /document\.write\s*\(|dangerouslySetInnerHTML/, label: 'potentially unsafe DOM rendering', rank: 1 },
+    { regex: /\.innerHTML\s*\+?=/, label: 'innerHTML assignment', rank: 2 },
+    { regex: /\b(?:child_process\.exec|execSync|os\.system|shell\s*=\s*True)\b/, label: 'shell command execution', rank: 2 },
+    { regex: /\b(?:TODO|FIXME|HACK|XXX)\b/, label: 'technical debt note', rank: 3 }
   ];
 
   for (const file of files) {
-    const abs = path.join(cfg.workspace, file);
-    if (!fs.existsSync(abs)) continue;
+    const abs = path.isAbsolute(file) ? file : path.join(cfg.workspace, file);
+    if (!code.test(abs) || /(?:^|[\\/])(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(abs)) continue;
     let text;
     try {
       const stat = fs.statSync(abs);
-      if (!stat.isFile() || stat.size > 200000) continue;
+      if (!stat.isFile() || stat.size > 500000) continue;
       text = fs.readFileSync(abs, 'utf8');
     } catch (_) {
       continue;
     }
-
+    const relative = path.relative(cfg.workspace, abs).replace(/\\/g, '/');
+    const lines = text.split('\n');
     for (const pattern of patterns) {
-      if (pattern.regex.test(text)) {
-        issues.push(`${path.relative(cfg.workspace, abs).replace(/\\/g, '/')} :: ${pattern.label}`);
-      }
+      const line = lines.findIndex((value) => value.length < 2000 && pattern.regex.test(value));
+      if (line >= 0) issues.push({ rank: pattern.rank, text: `${relative}:${line + 1} — ${pattern.label}` });
     }
   }
 
-  return [...new Set(issues)].slice(0, 12);
+  return issues.sort((a, b) => a.rank - b.rank).map((issue) => issue.text).slice(0, 25);
 }
 
 module.exports = {

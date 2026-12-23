@@ -11,10 +11,10 @@ const DEFAULTS = {
   agentName: 'fynext',
   provider: 'ollama',
   ollamaUrl: 'http://127.0.0.1:11434',
-  model: 'qwen2.5-coder:3b',
+  model: 'qwen2.5-coder:7b',
   modelProfiles: {
-    local: 'qwen2.5-coder:3b',
-    remote: 'gpt-4o-mini'
+    local: 'qwen2.5-coder:7b',
+    remote: 'gpt-6-luna'
   },
   workflowPresets: [
     { id: 'review', label: 'Review & risk check', steps: ['/project', '/review', '/git'] },
@@ -36,6 +36,19 @@ const DEFAULTS = {
   repeatPenalty: 1.1,
   maxToolRounds: 10,
   approveDestructive: true,
+  permissionMode: 'ask',
+  permissionRules: {},
+  projectChecks: {},
+  voiceLanguage: '',
+  voiceModel: '',
+  voiceEngine: '',
+  dailyBudget: 0,
+  prices: {},
+  mcpServers: {},
+  trustedMcp: [],
+  codeView: 'auto',
+  mouse: true,
+  animations: true,
   allowPackageInstall: false,
   allowOutsideWorkspace: true,
   keepAlive: '10m',
@@ -75,8 +88,10 @@ function loadConfig() {
     process.stderr.write(`[config] Could not read settings.json: ${err.message}\n`);
     fileSettings = {};
   }
+  let userSettings = {};
   try {
-    fileSettings = Object.assign(fileSettings, readSettings(userSettingsPath()));
+    userSettings = readSettings(userSettingsPath());
+    fileSettings = Object.assign(fileSettings, userSettings);
   } catch (err) {
     process.stderr.write(`[config] Could not read user settings: ${err.message}\n`);
   }
@@ -90,13 +105,18 @@ function loadConfig() {
     );
   }
   if (apiProviders.getProvider(cfg.provider)) cfg.provider = cfg.provider.toLowerCase();
-  if (cfg.provider === 'lumen' && !Object.prototype.hasOwnProperty.call(fileSettings, 'model')) {
+  if (cfg.provider === 'lumen' && !Object.prototype.hasOwnProperty.call(userSettings, 'model')) {
     cfg.model = require('../lumen/models').DEFAULT_MODEL_ID;
   }
   cfg.lumenGpu = String(cfg.lumenGpu || 'auto').toLowerCase();
   if (!['auto', 'cpu'].includes(cfg.lumenGpu)) {
     throw new Error(`Unknown Lumen GPU mode "${cfg.lumenGpu}". Use auto or cpu.`);
   }
+  cfg.modelChosen = Object.prototype.hasOwnProperty.call(userSettings, 'model');
+  cfg.savedPermissionRules = cfg.permissionRules && typeof cfg.permissionRules === 'object' && !Array.isArray(cfg.permissionRules)
+    ? cfg.permissionRules
+    : {};
+  cfg.permissionRules = [];
   cfg.root = ROOT;
   cfg.workspace = process.cwd();
   const configRoot = process.env.XDG_CONFIG_HOME ||
@@ -109,11 +129,24 @@ function loadConfig() {
   return cfg;
 }
 
-function loadSystemPrompt(cfg) {
+/** The full prompt does not fit next to the tools in a small local context. */
+function usesLocalPrompt(cfg) {
+  return ['ollama', 'lumen'].includes(cfg.provider) &&
+    (Number(cfg.numCtx) || DEFAULTS.numCtx) <= 16384 &&
+    path.normalize(String(cfg.systemPromptFile || '')) === path.normalize(DEFAULTS.systemPromptFile);
+}
+
+function systemPromptFile(cfg, mode) {
+  if (mode === 'computer') return path.join(ROOT, 'config', 'system_prompt_computer.txt');
+  return usesLocalPrompt(cfg) ? path.join(ROOT, 'config', 'system_prompt_local.txt') : cfg.systemPromptPath;
+}
+
+function loadSystemPrompt(cfg, mode) {
+  const file = systemPromptFile(cfg, mode);
   try {
-    return fs.readFileSync(cfg.systemPromptPath, 'utf8');
+    return fs.readFileSync(file, 'utf8');
   } catch (err) {
-    throw new Error(`Could not read system prompt (${cfg.systemPromptPath}): ${err.message}`);
+    throw new Error(`Could not read system prompt (${file}): ${err.message}`);
   }
 }
 
@@ -130,4 +163,4 @@ function saveSettingsPatch(patch) {
   fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2) + '\n', 'utf8');
 }
 
-module.exports = { ROOT, loadConfig, loadSystemPrompt, saveSettingsPatch, userSettingsPath };
+module.exports = { ROOT, loadConfig, loadSystemPrompt, systemPromptFile, usesLocalPrompt, saveSettingsPatch, userSettingsPath };

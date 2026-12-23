@@ -205,7 +205,7 @@ test('Gemini uses its API key header and maps function calls to Fynext tools', a
 
 test('all configured providers expose their API model catalog', async (t) => {
   const originalFetch = global.fetch;
-  const providerIds = Object.keys(apiProviders.PROVIDERS);
+  const providerIds = Object.keys(apiProviders.PROVIDERS).filter((id) => !apiProviders.PROVIDERS[id].noKey);
   for (const id of providerIds) {
     setEnv(t, apiProviders.PROVIDERS[id].keyEnv, `key-for-${id}`);
   }

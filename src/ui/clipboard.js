@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const { spawn } = require('child_process');
 
 const POWERSHELL_CLIPBOARD_SCRIPT =
@@ -74,6 +75,54 @@ async function copyToClipboard(text) {
   throw lastError || new Error('No clipboard tool found');
 }
 
+function capture(command, args) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const timer = setTimeout(() => child.kill(), 10000);
+    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? Buffer.concat(chunks) : null); });
+  });
+}
+
+/** Save the picture on the clipboard as a PNG. Resolves to false when there is none. */
+async function saveClipboardImage(target) {
+  if (process.platform === 'win32') {
+    const script =
+      'Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ' +
+      '$i=[Windows.Forms.Clipboard]::GetImage(); if ($i -eq $null) { exit 3 }; ' +
+      "$i.Save($env:FYNEXT_IMAGE_TARGET,[Drawing.Imaging.ImageFormat]::Png)";
+    process.env.FYNEXT_IMAGE_TARGET = target;
+    try {
+      await capture('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', script]);
+    } finally {
+      delete process.env.FYNEXT_IMAGE_TARGET;
+    }
+    return fs.existsSync(target);
+  }
+  if (process.platform === 'darwin') {
+    const quoted = target.replace(/["\\]/g, '\\$&');
+    await capture('osascript', [
+      '-e', 'set d to (the clipboard as «class PNGf»)',
+      '-e', `set f to open for access POSIX file "${quoted}" with write permission`,
+      '-e', 'write d to f', '-e', 'close access f'
+    ]);
+    return fs.existsSync(target) && fs.statSync(target).size > 0;
+  }
+  for (const [command, args] of [
+    ['wl-paste', ['--type', 'image/png']],
+    ['xclip', ['-selection', 'clipboard', '-t', 'image/png', '-o']]
+  ]) {
+    const data = await capture(command, args);
+    if (data && data.length > 8 && data.readUInt32BE(0) === 0x89504e47) {
+      fs.writeFileSync(target, data, { mode: 0o600 });
+      return true;
+    }
+  }
+  return false;
+}
+
 function extractCodeBlocks(text) {
   const source = String(text == null ? '' : text)
     .replace(/\r\n?/g, '\n')
@@ -93,4 +142,4 @@ function extractCodeBlocks(text) {
   return blocks;
 }
 
-module.exports = { copyToClipboard, extractCodeBlocks };
+module.exports = { saveClipboardImage, copyToClipboard, extractCodeBlocks };

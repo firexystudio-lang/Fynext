@@ -78,7 +78,9 @@ function shouldAutoCompact(messages, numCtx = 8192) {
     }
   }
   const maxSafeChars = Math.floor(Number(numCtx || 8192) * 2.2);
-  return totalChars > maxSafeChars || messages.length >= 24;
+  // Counting messages only makes sense for small local contexts; a tool-heavy
+  // turn on a large cloud model easily passes 24 short messages.
+  return totalChars > maxSafeChars || (Number(numCtx || 8192) <= 16384 && messages.length >= 24);
 }
 
 function autoCompactMessages(messages, numCtx = 8192) {

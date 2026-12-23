@@ -84,7 +84,7 @@ function describeToolAction(name, args) {
     case 'fs_mkdir':
       return 'Creating directory ' + (shortPath(a.path) || 'directory');
     case 'shell_exec':
-      return commandAction(a.command);
+      return a.background ? 'Starting in the background ' + quote(clean(a.command), 52) : commandAction(a.command);
     case 'web_search':
       return 'Searching the web for ' + quote(a.query || 'topic');
     case 'web_fetch':
@@ -99,8 +99,33 @@ function describeToolAction(name, args) {
       return 'Reviewing changes';
     case 'git_log':
       return 'Reviewing commit history';
-    default:
-      return 'Running action';
+    case 'agent':
+      return (a.type === 'worker' ? 'Agent working: ' : 'Agent exploring: ') + clip(a.description || a.prompt || 'task', 70);
+    case 'computer': {
+      const place = a.x != null ? ` at ${Math.round(a.x)}, ${Math.round(a.y)}` : '';
+      const steps = {
+        screenshot: 'Looking at the screen', windows: 'Listing open windows', elements: 'Reading the window', open: `Opening ${clip(clean(a.app) || 'an app', 40)}`, focus: 'Switching windows',
+        click: `Clicking${place}`, double_click: `Double-clicking${place}`, right_click: `Right-clicking${place}`, move: 'Moving the mouse', drag: 'Dragging', scroll: 'Scrolling',
+        type: `Typing ${quote(a.text || '', 40)}`, key: `Pressing ${clean(a.text) || 'a key'}`, wait: 'Waiting'
+      };
+      return steps[a.action] || 'Using the computer';
+    }
+    case 'page_view':
+      return 'Looking at ' + (clean(a.target) || 'the page');
+    case 'skill':
+      return a.file ? 'Reading ' + clip(a.file, 50) + ' from skill ' + clean(a.name) : 'Loading skill ' + (clean(a.name) || '');
+    case 'shell_output':
+      return 'Reading output of ' + (clean(a.id) || 'background command');
+    case 'shell_stop':
+      return 'Stopping ' + (clean(a.id) || 'background command');
+    case 'todo_write':
+      return 'Updating the task list';
+    case 'ask_user':
+      return 'Asking you a question';
+    default: {
+      const external = /^mcp__(.+?)__(.+)$/.exec(String(name || ''));
+      return external ? `${external[1]}: ${external[2].replace(/_/g, ' ')}` : 'Running action';
+    }
   }
 }
 

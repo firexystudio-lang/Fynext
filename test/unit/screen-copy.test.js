@@ -22,7 +22,7 @@ test('code block headers expose a copy hint', () => {
   screen.assistantDelta('Here:\n```js\nconst a = 1;\n```');
   const header = chatWindow(screen).lines.find((line) => stripAnsi(line).includes('script.js'));
   assert.ok(header, 'expected a code block header');
-  assert.match(stripAnsi(header), /\[kopyala\]/);
+  assert.match(stripAnsi(header), /\[copy\]/);
 });
 
 test('clicking the copy hint copies the code block', () => {
@@ -35,9 +35,9 @@ test('clicking the copy hint copies the code block', () => {
     return true;
   };
   const { chatTop, start, lines } = chatWindow(screen);
-  const headerIndex = lines.findIndex((line) => stripAnsi(line).includes('[kopyala]'));
+  const headerIndex = lines.findIndex((line) => stripAnsi(line).includes('[copy]'));
   assert.ok(headerIndex >= start);
-  const hintIndex = stripAnsi(lines[headerIndex]).indexOf('[kopyala]');
+  const hintIndex = stripAnsi(lines[headerIndex]).indexOf('[copy]');
   screen._handleClick(chatTop + 1 + headerIndex - start, hintIndex + 3);
   const assistant = screen.items.find((item) => item.kind === 'assistant');
   assert.deepEqual(copied, { item: assistant, blockIndex: 0 });

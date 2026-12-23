@@ -16,6 +16,12 @@ function isDeviceMemoryError(err) {
   );
 }
 
+function isContextOverflow(err) {
+  return /context shift strategy|fits? the context size|context size is too small|too long (?:for|to fit)[^.]*context/i.test(
+    String(err && err.message ? err.message : err)
+  );
+}
+
 function assertSupportedNode() {
   const major = Number(process.versions.node.split('.')[0]);
   if (!Number.isFinite(major) || major < MIN_NODE_MAJOR) {
@@ -243,6 +249,14 @@ function buildHistory(messages) {
   };
 }
 
+/** The system prompt and everything since the last user message. */
+function latestTurn(messages) {
+  let start = messages.length - 1;
+  while (start > 0 && messages[start].role !== 'user') start -= 1;
+  const system = messages[0] && messages[0].role === 'system' && start > 0 ? [messages[0]] : [];
+  return system.concat(messages.slice(start));
+}
+
 function forcedToolSchema(tools) {
   const names = (tools || [])
     .map((tool) => (tool && tool.function ? tool.function.name : tool && tool.name))
@@ -290,19 +304,22 @@ async function chat(cfg, messages, tools, onDelta, chatOptions = {}) {
     const hasTools = !!(tools && tools.length);
     const forceTool = chatOptions.forceTool === true;
     const structuredToolCall = hasTools && forceTool;
-    const trimmed = api.trimMessages(cfg, messages);
-    const prepared = structuredToolCall
-      ? api.withToolInstructions(trimmed, tools, true)
-      : hasTools
-        ? api.withNativeToolInstructions(trimmed, tools, false)
-        : trimmed;
-    const { systemPrompt, history, prompt } = buildHistory(prepared);
+    // Level 1 is the retry after the runtime says that the prompt did not fit.
+    const prepare = (size, level) => {
+      const limit = level ? Math.floor(size / 2) : size;
+      const trimmed = api.trimForTools(cfg, level ? latestTurn(messages) : messages, tools, limit);
+      return structuredToolCall
+        ? api.withToolInstructions(trimmed, tools, true)
+        : hasTools
+          ? api.withNativeToolInstructions(trimmed, tools, false)
+          : trimmed;
+    };
     let loaded = await loadRuntime(cfg);
     const startedAt = Date.now();
     const contextSize = Math.max(2048, Number(cfg.numCtx) || 8192);
     let retriedCpu = false;
 
-    const attempt = async () => {
+    const attempt = async (level = 0) => {
       let context;
       let session;
       let streamMode = hasTools ? 'undecided' : 'stream';
@@ -318,6 +335,9 @@ async function chat(cfg, messages, tools, onDelta, chatOptions = {}) {
 
       try {
         context = await createOptimizedContext(loaded.model, contextSize);
+        // Low memory can leave a smaller context than the one asked for.
+        const prepared = prepare(context.contextSize || contextSize, level);
+        const { systemPrompt, history, prompt } = buildHistory(prepared);
         const { LlamaChatSession } = await import('node-llama-cpp');
         session = new LlamaChatSession({
           contextSequence: context.getSequence(),
@@ -422,16 +442,33 @@ async function chat(cfg, messages, tools, onDelta, chatOptions = {}) {
       }
     };
 
-    try {
+    const attemptFitting = async () => {
       try {
         return await attempt();
+      } catch (err) {
+        if (!isContextOverflow(err) || err.visibleOutput) throw err;
+        try {
+          return await attempt(1);
+        } catch (retryErr) {
+          if (!isContextOverflow(retryErr)) throw retryErr;
+          throw new Error(
+            `This request does not fit in the model's context (${contextSize} tokens). ` +
+            'Start a new conversation with /new, send a shorter message, or raise numCtx in settings.json.'
+          );
+        }
+      }
+    };
+
+    try {
+      try {
+        return await attemptFitting();
       } catch (err) {
         if (loaded.cpu || retriedCpu || err.visibleOutput || !isDeviceMemoryError(err)) throw err;
         retriedCpu = true;
         await disposeRuntime();
         cpuFallback = true;
         loaded = await loadRuntime(cfg, { forceCpu: true });
-        return await attempt();
+        return await attemptFitting();
       }
     } catch (err) {
       if (cfg.abortSignal && cfg.abortSignal.aborted) {
@@ -463,6 +500,8 @@ module.exports = {
   forcedToolSchema,
   createNativeFunctions,
   buildHistory,
+  isContextOverflow,
+  latestTurn,
   chat,
   warmup,
   listModels,

@@ -26,11 +26,13 @@ const BASE = {
   orange: '\x1b[38;5;215m',
   bg: '\x1b[48;5;235m',
   bgDark: '\x1b[48;5;234m',
-  bgPanel: '\x1b[48;5;236m'
+  bgPanel: '\x1b[48;5;236m',
+  bgAdd: '\x1b[48;5;22m',
+  bgDel: '\x1b[48;5;52m'
 };
 
 const THEMES = {
-  fynext: { label: 'Fynext (varsayılan)', colors: BASE },
+  fynext: { label: 'Fynext (default)', colors: BASE },
   dark: {
     label: 'Dark',
     colors: Object.assign({}, BASE, {
@@ -75,7 +77,9 @@ const THEMES = {
       orange: '\x1b[38;5;130m',
       bg: '\x1b[48;5;255m',
       bgDark: '\x1b[48;5;254m',
-      bgPanel: '\x1b[48;5;253m'
+      bgPanel: '\x1b[48;5;253m',
+      bgAdd: '\x1b[48;5;194m',
+      bgDel: '\x1b[48;5;224m'
     })
   },
   solarized: {
@@ -99,6 +103,106 @@ const THEMES = {
       bg: '\x1b[48;5;234m',
       bgDark: '\x1b[48;5;235m',
       bgPanel: '\x1b[48;5;236m'
+    })
+  },
+  tokyonight: {
+    label: 'Tokyo Night',
+    colors: Object.assign({}, BASE, {
+      accent: '\x1b[38;5;111m',
+      accentBright: '\x1b[38;5;117m',
+      accentDeep: '\x1b[38;5;141m',
+      accentDark: '\x1b[38;5;60m',
+      red: '\x1b[38;5;204m',
+      redDeep: '\x1b[38;5;167m',
+      text: '\x1b[38;5;189m',
+      white: '\x1b[38;5;231m',
+      gray: '\x1b[38;5;146m',
+      grayDim: '\x1b[38;5;103m',
+      border: '\x1b[38;5;60m',
+      cyan: '\x1b[38;5;80m',
+      blue: '\x1b[38;5;111m',
+      green: '\x1b[38;5;149m',
+      greenDim: '\x1b[38;5;71m',
+      yellow: '\x1b[38;5;179m',
+      orange: '\x1b[38;5;215m',
+      bg: '\x1b[48;5;235m',
+      bgDark: '\x1b[48;5;234m',
+      bgPanel: '\x1b[48;5;237m'
+    })
+  },
+  catppuccin: {
+    label: 'Catppuccin',
+    colors: Object.assign({}, BASE, {
+      accent: '\x1b[38;5;183m',
+      accentBright: '\x1b[38;5;218m',
+      accentDeep: '\x1b[38;5;141m',
+      accentDark: '\x1b[38;5;96m',
+      red: '\x1b[38;5;211m',
+      redDeep: '\x1b[38;5;168m',
+      text: '\x1b[38;5;189m',
+      white: '\x1b[38;5;231m',
+      gray: '\x1b[38;5;146m',
+      grayDim: '\x1b[38;5;103m',
+      border: '\x1b[38;5;60m',
+      cyan: '\x1b[38;5;116m',
+      blue: '\x1b[38;5;111m',
+      green: '\x1b[38;5;151m',
+      greenDim: '\x1b[38;5;108m',
+      yellow: '\x1b[38;5;223m',
+      orange: '\x1b[38;5;216m',
+      bg: '\x1b[48;5;236m',
+      bgDark: '\x1b[48;5;235m',
+      bgPanel: '\x1b[48;5;238m'
+    })
+  },
+  nord: {
+    label: 'Nord',
+    colors: Object.assign({}, BASE, {
+      accent: '\x1b[38;5;110m',
+      accentBright: '\x1b[38;5;116m',
+      accentDeep: '\x1b[38;5;109m',
+      accentDark: '\x1b[38;5;60m',
+      red: '\x1b[38;5;167m',
+      redDeep: '\x1b[38;5;131m',
+      text: '\x1b[38;5;188m',
+      white: '\x1b[38;5;255m',
+      gray: '\x1b[38;5;145m',
+      grayDim: '\x1b[38;5;103m',
+      border: '\x1b[38;5;60m',
+      cyan: '\x1b[38;5;116m',
+      blue: '\x1b[38;5;110m',
+      green: '\x1b[38;5;144m',
+      greenDim: '\x1b[38;5;108m',
+      yellow: '\x1b[38;5;222m',
+      orange: '\x1b[38;5;173m',
+      bg: '\x1b[48;5;237m',
+      bgDark: '\x1b[48;5;236m',
+      bgPanel: '\x1b[48;5;238m'
+    })
+  },
+  gruvbox: {
+    label: 'Gruvbox',
+    colors: Object.assign({}, BASE, {
+      accent: '\x1b[38;5;214m',
+      accentBright: '\x1b[38;5;220m',
+      accentDeep: '\x1b[38;5;208m',
+      accentDark: '\x1b[38;5;94m',
+      red: '\x1b[38;5;167m',
+      redDeep: '\x1b[38;5;124m',
+      text: '\x1b[38;5;223m',
+      white: '\x1b[38;5;230m',
+      gray: '\x1b[38;5;246m',
+      grayDim: '\x1b[38;5;243m',
+      border: '\x1b[38;5;239m',
+      cyan: '\x1b[38;5;108m',
+      blue: '\x1b[38;5;109m',
+      green: '\x1b[38;5;142m',
+      greenDim: '\x1b[38;5;100m',
+      yellow: '\x1b[38;5;214m',
+      orange: '\x1b[38;5;208m',
+      bg: '\x1b[48;5;236m',
+      bgDark: '\x1b[48;5;235m',
+      bgPanel: '\x1b[48;5;237m'
     })
   },
   mono: {
@@ -127,6 +231,15 @@ const THEMES = {
 
 const C = Object.assign({}, BASE);
 let activeTheme = 'fynext';
+
+// The 256-colour palette only has harsh dark greens and reds.
+function softenDiff(name) {
+  if (name === 'light') return;
+  if (!/truecolor|24bit/i.test(process.env.COLORTERM || '') && !process.env.WT_SESSION) return;
+  C.bgAdd = '\x1b[48;2;24;58;38m';
+  C.bgDel = '\x1b[48;2;72;32;36m';
+}
+softenDiff(activeTheme);
 
 function colorToRgb(value, fallback) {
   const color = String(value || '');
@@ -165,7 +278,8 @@ function setTheme(name) {
   const requested = String(name || '').trim().toLowerCase();
   const key = requested === 'default' ? 'fynext' : requested;
   if (!THEMES[key]) return false;
-  Object.assign(C, THEMES[key].colors);
+  Object.assign(C, BASE, THEMES[key].colors);
+  softenDiff(key);
   activeTheme = key;
   return true;
 }
@@ -191,7 +305,9 @@ const S = {
   down: '↓',
   prompt: '❯',
   logo: '◆',
-  branch: '└'
+  branch: '└',
+  bar: '▎',
+  up2: '↳'
 };
 
 const SWEEP_BASE_COLOR = 242;
@@ -242,4 +358,6 @@ function sweepText(value, frame = 0, enabled = true) {
   }).join('') + C.reset;
 }
 
-module.exports = { C, S, sweepText, THEMES, setTheme, getTheme, listThemes, colorToRgb };
+const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+
+module.exports = { SPINNER, C, S, sweepText, THEMES, setTheme, getTheme, listThemes, colorToRgb };

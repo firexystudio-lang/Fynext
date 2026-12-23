@@ -155,8 +155,8 @@ function wrapText(value, width) {
         lineWidth += tokenWidth;
         continue;
       }
-      for (const ch of token) {
-        const cw = charWidth(ch);
+      for (const ch of token.match(/\x1b\[[0-9;?]*[ -/]*[@-~]|[\s\S]/gu) || []) {
+        const cw = ch[0] === '\x1b' ? 0 : charWidth(ch);
         if (lineWidth + cw > maxWidth && lineWidth > indentWidth) {
           out.push(line);
           line = indent;
@@ -168,7 +168,47 @@ function wrapText(value, width) {
     }
     out.push(line.replace(/\s+$/, ''));
   }
-  return out.length ? out : [''];
+  return carryStyles(out.length ? out : ['']);
 }
 
-module.exports = { stripAnsi, charWidth, visibleWidth, sanitize, sanitizeInput, truncatePlain, truncateVisible, padVisible, centerLine, wrapText };
+/** Repeat the active colours at the start of each continuation line. */
+function carryStyles(lines) {
+  if (lines.length < 2 || !lines.some((line) => line.includes('\x1b['))) return lines;
+  let active = '';
+  return lines.map((line) => {
+    const styled = active + line;
+    for (const code of line.match(/\x1b\[[0-9;]*m/g) || []) {
+      active = code === '\x1b[0m' || code === '\x1b[m' ? '' : active + code;
+    }
+    if (active.length > 200) active = active.slice(-200).replace(/^[^\x1b]*/, '');
+    return styled;
+  });
+}
+
+/** Split at the exact width, keeping indentation and colour codes intact. For code. */
+function hardWrap(value, width) {
+  const max = Math.max(1, Math.floor(width));
+  const text = String(value == null ? '' : value);
+  const lines = [];
+  let line = '';
+  let used = 0;
+  const pattern = /\x1b\[[0-9;?]*[ -/]*[@-~]|[\s\S]/gu;
+  for (const token of text.match(pattern) || []) {
+    if (token.length > 1 && token[0] === '\x1b') {
+      line += token;
+      continue;
+    }
+    const cw = charWidth(token);
+    if (used + cw > max && used > 0) {
+      lines.push(line);
+      line = '';
+      used = 0;
+    }
+    line += token;
+    used += cw;
+  }
+  lines.push(line);
+  return carryStyles(lines);
+}
+
+module.exports = { hardWrap,  stripAnsi, charWidth, visibleWidth, sanitize, sanitizeInput, truncatePlain, truncateVisible, padVisible, centerLine, wrapText };

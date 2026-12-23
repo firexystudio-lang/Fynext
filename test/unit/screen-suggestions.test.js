@@ -48,7 +48,7 @@ test('slash commands show matching argument options and complete them', () => {
   assert.equal(active.kind, 'slash-argument');
   assert.ok(active.items.some((item) => item.value === 'dark'));
   const rendered = stripAnsi(screen.renderToString(90, 30));
-  assert.match(rendered, /fynext  Original Fynext theme/);
+  assert.match(rendered, /fynext\s+Original Fynext theme/);
   assert.match(rendered, /dark/);
 
   screen.setInput('/theme d');

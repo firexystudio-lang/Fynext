@@ -285,9 +285,11 @@ class PlainPresenter {
     );
   }
 
-  toolEnd(name, ok, summary) {
-    const text = String(summary || '').replace(/\s+/g, ' ').trim();
-    const mark = ok ? this._c(C.green) + S.check : this._c(C.red) + S.cross;
+  toolEnd(name, ok, summary, detail) {
+    const extra = detail || {};
+    const counts = extra.diff ? `+${extra.diff.added} -${extra.diff.removed}` : '';
+    const text = [counts, String(summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') || 'done';
+    const mark = extra.declined ? this._c(C.yellow) + S.ring : ok && !extra.failed ? this._c(C.green) + S.check : this._c(C.red) + S.cross;
     this._line('  ' + mark + this._reset() + ' ' + this._c(C.grayDim) + text + this._reset());
   }
 
@@ -323,44 +325,34 @@ class PlainPresenter {
       this.pendingConfirm = { allowAlways, approval, resolve };
       this._finishStream();
       this._clearPrompt();
-      if (approval) {
-        const width = 76;
-        const bodyWidth = width - 4;
-        const body = String(question || '')
-          .replace(/\x1b\[[0-9;]*m/g, '')
-          .split('\n')
-          .flatMap((line) => {
-            const chars = Array.from(line);
-            const wrapped = [];
-            while (chars.length > bodyWidth) wrapped.push(chars.splice(0, bodyWidth).join(''));
-            if (chars.length) wrapped.push(chars.join(''));
-            return wrapped;
-          });
-        const top = '╭─ ⚠ APPROVAL REQUIRED ' + '─'.repeat(width - 22) + '╮';
-        const bottom = '╰' + '─'.repeat(width - 2) + '╯';
-        this._line(this._c(C.orange) + top + this._reset());
-        this._line(this._c(C.white) + '│ fynext is waiting for approval to continue' +
-          ' '.repeat(Math.max(0, bodyWidth - 42)) + ' │' + this._reset());
-        for (const line of body) {
-          this._line(this._c(C.orange) + '│ ' + this._reset() + line +
-            ' '.repeat(Math.max(0, bodyWidth - Array.from(line).length)) +
-            this._c(C.orange) + ' │' + this._reset());
+      const opts = options || {};
+      const reasons = Array.isArray(opts.reasons) ? opts.reasons : [];
+      if (approval || opts.title) {
+        const heading = opts.title || 'Approval needed';
+        this._line();
+        this._line(this._c(reasons.length ? C.red : C.orange) + this._c(C.bold) + `? ${sanitize(heading)}` + this._reset());
+        for (const reason of reasons) this._line(this._c(C.red) + `  ⚠ ${sanitize(reason)}` + this._reset());
+        if (opts.command != null) {
+          for (const line of sanitize(opts.command).split('\n')) this._line('  $ ' + line);
+          if (opts.cwd) this._line(this._c(C.grayDim) + `  in ${sanitize(opts.cwd)}` + this._reset());
+        } else if (question) {
+          for (const line of sanitize(question).split('\n')) this._line('  ' + line);
         }
-        this._line(this._c(C.green) + '│ [Y] ALLOW' +
-          this._reset() + '     ' + this._c(C.redBright) + '[N] DENY' +
-          this._reset() + this._c(C.orange) +
-          ' '.repeat(Math.max(0, width - 38)) + '│' + this._reset());
-        this._line(this._c(C.orange) + bottom + this._reset());
-        this.rl.setPrompt(this._c(C.yellow) + 'Allow this action? [Y/N] > ' + this._reset());
-      } else {
-        this.rl.setPrompt(
-          this._c(C.yellow) +
-            (allowAlways ? 'Approve [y/N/a=always] ' : 'Approve [y/N] ') +
-            this._reset() +
-            String(question || '').replace(/\s+/g, ' ').trim() +
-            ' '
-        );
+        if (opts.diff) {
+          for (const row of opts.diff.rows.slice(0, 60)) {
+            const color = row.type === '+' ? C.green : row.type === '-' ? C.red : C.grayDim;
+            this._line(this._c(color) + `  ${row.type === 'gap' ? ' ' : row.type} ${sanitize(row.text)}` + this._reset());
+          }
+          if (opts.diff.rows.length > 60) this._line(`  … ${opts.diff.rows.length - 60} more lines`);
+        }
       }
+      const always = allowAlways && !reasons.length;
+      this.pendingConfirm.allowAlways = always;
+      if (always && opts.alwaysLabel) this._line(this._c(C.grayDim) + `  a = ${sanitize(opts.alwaysLabel)}` + this._reset());
+      this.rl.setPrompt(
+        this._c(C.yellow) + (always ? 'Allow? [y/N/a] ' : 'Allow? [y/N] ') + this._reset() +
+        (approval || opts.title ? '' : String(question || '').replace(/\s+/g, ' ').trim() + ' ')
+      );
       this._promptActive = true;
       this.rl.prompt();
     });
@@ -449,4 +441,11 @@ class PlainPresenter {
   }
 }
 
-module.exports = { PlainPresenter };
+/** Collects nothing and prints nothing; used for --json. */
+class SilentPresenter extends PlainPresenter {
+  _write() {}
+
+  error() {}
+}
+
+module.exports = { PlainPresenter, SilentPresenter };

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { structuredDiff } = require('../ui/diff');
 
 const MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
 
@@ -161,6 +162,7 @@ function record(captured) {
     files: captured.before.map((previous, index) => ({
       path: previous.path,
       diff: generateDiff(previous.content, after[index].content, previous.path),
+      structured: structuredDiff(previous.content || '', after[index].content || ''),
       ...lineCounts(previous.content || Buffer.alloc(0), after[index].content || Buffer.alloc(0))
     }))
   };

@@ -1,9 +1,15 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { ART_WIDE, ART_COMPACT, ART_WIDE_WIDTH, ART_COMPACT_WIDTH } = require('../art');
-const { C, S, sweepText, listThemes, colorToRgb } = require('../theme');
+const { TIMING, phaseAt, logoFrame } = require('../logo-animation');
+const motion = require('../motion');
+const { C, S, SPINNER, sweepText, listThemes, getTheme, colorToRgb } = require('../theme');
+const { fuzzyFilter } = require('../fuzzy');
+const { isImagePath } = require('../../ai/images');
+const { highlightLine, languageFor } = require('../highlight');
 const { describeToolAction, normalizeStatus, liveStatusFromText } = require('../../agent/tool-status');
 const { copyToClipboard, extractCodeBlocks } = require('../clipboard');
 const { renderInline, renderMarkdownLine, renderTable, isTableSeparator } = require('../markdown');
@@ -12,13 +18,15 @@ const ESC = '\x1b[';
 const MAX_INPUT_ROWS = 8;
 const MAX_ITEM_CHARS = 200000;
 const MAX_CHAT_LINES = 50000;
-const COPY_HINT = '  [kopyala]';
-const COPY_HINT_WIDTH = 11;
+const COPY_HINT = '  [copy]';
+const COPY_HINT_WIDTH = 8;
+const AUTO_EXPAND_LINES = 40;
 const SLASH_COMMANDS = [
   { name: 'help', description: 'Show commands and keyboard shortcuts' },
   { name: 'model', description: 'Select or switch the model', takesArgs: true },
   { name: 'models', description: 'Select a model for the current engine' },
   { name: 'engine', description: 'Switch model engine or API provider', takesArgs: true },
+  { name: 'login', description: 'Sign in to Claude Code with your Claude plan' },
   { name: 'apikey', description: 'Save or remove an API key securely', takesArgs: true },
   { name: 'gpu', description: 'Show or set Lumen GPU usage', takesArgs: true },
   { name: 'usage', description: 'Show session token usage' },
@@ -43,13 +51,31 @@ const SLASH_COMMANDS = [
   { name: 'editor', description: 'Open a file in an external editor', takesArgs: true },
   { name: 'init', description: 'Create AGENTS.md for the workspace' },
   { name: 'keybind', description: 'Show or change keyboard shortcuts', takesArgs: true },
-  { name: 'review', description: 'Review the project for risks', takesArgs: true },
   { name: 'plan', description: 'Switch to read-only planning mode' },
   { name: 'build', description: 'Switch to build mode' },
   { name: 'mode', description: 'Show or change the current mode', takesArgs: true },
   { name: 'prompt', description: 'Show the system prompt' },
   { name: 'reload', description: 'Reload the system prompt' },
+  { name: 'resume', description: 'Reopen an earlier conversation' },
   { name: 'history', description: 'List or open conversation history', takesArgs: true },
+  { name: 'rewind', description: 'Go back to an earlier message and restore files' },
+  { name: 'permissions', description: 'Choose what may run without asking', takesArgs: true },
+  { name: 'context', description: 'Show what fills the context window' },
+  { name: 'doctor', description: 'Check engine, keys, Git, and terminal' },
+  { name: 'jobs', description: 'Show or stop background commands', takesArgs: true },
+  { name: 'mcp', description: 'Connect and manage MCP servers', takesArgs: true },
+  { name: 'image', description: 'Attach the picture on the clipboard' },
+  { name: 'voice', description: 'Speak instead of typing', takesArgs: true },
+  { name: 'computer', description: 'Computer mode: Fynext uses your desktop on command', takesArgs: true },
+  { name: 'preview', description: 'Open a page of this project in your browser', takesArgs: true },
+  { name: 'budget', description: 'Show costs, or set a daily limit in dollars', takesArgs: true },
+  { name: 'check', description: 'Check types and lint after every change', takesArgs: true },
+  { name: 'skills', description: 'List skills, or create one', takesArgs: true },
+  { name: 'commands', description: 'List your own commands from .fynext/commands' },
+  { name: 'remember', description: 'Save a rule to AGENTS.md', takesArgs: true },
+  { name: 'code', description: 'Show code blocks open or collapsed', takesArgs: true },
+  { name: 'mouse', description: 'Turn mouse support on or off', takesArgs: true },
+  { name: 'shortcuts', description: 'Show keyboard shortcuts' },
   { name: 'new', description: 'Start a new conversation' },
   { name: 'workspace', description: 'Show or change the workspace', takesArgs: true },
   { name: 'temp', description: 'Show or set the temperature', takesArgs: true },
@@ -77,7 +103,8 @@ const SLASH_ARGUMENTS = {
       'deepseek',
       'mistral',
       'xai',
-      'openrouter'
+      'openrouter',
+      'claude-code'
     ]
   },
   apikey: {
@@ -118,9 +145,40 @@ const SLASH_ARGUMENTS = {
   keybind: {
     hint: 'Choose an action, then enter a key.',
     completionHint: 'Enter the key for this shortcut.',
-    options: ['palette', 'details', 'new', 'historyPrev', 'historyNext', 'refresh', 'copy', 'mode']
+    options: ['palette', 'details', 'new', 'historyPrev', 'historyNext', 'refresh', 'copy', 'mode', 'permissions', 'search', 'editor']
   },
   history: { hint: 'Enter a conversation number to open it.' },
+  permissions: {
+    hint: 'Choose what may run without asking:',
+    completionHint: 'Press Enter to apply.',
+    options: [
+      { value: 'ask', description: 'Ask before commands and changes to existing files' },
+      { value: 'edits', description: 'Accept file edits in this folder; still ask for commands' },
+      { value: 'auto', description: 'Ask only for risky actions' },
+      { value: 'reset', description: 'Forget the commands you always allowed here' }
+    ]
+  },
+  mcp: {
+    hint: 'Manage MCP servers, or press Enter to see them:',
+    completionHint: 'add <name> <command or https address> · remove <name> · login <name> · reconnect <name>',
+    options: [
+      { value: 'add', description: 'add <name> <command …> or <name> <https address>' },
+      { value: 'login', description: 'sign in to a remote server in the browser' },
+      { value: 'remove', description: 'remove <name>' },
+      { value: 'reconnect', description: 'reconnect <name>, or all of them' }
+    ]
+  },
+  jobs: { hint: 'Press Enter to choose a background command, or type stop <id>.' },
+  remember: { hint: 'Write a rule Fynext should follow in this project.' },
+  code: {
+    hint: 'Choose how code blocks open:',
+    completionHint: 'Press Enter to save this setting.',
+    options: [
+      { value: 'auto', description: 'Open short blocks, collapse long ones' },
+      { value: 'collapsed', description: 'Collapse every block to its file name' }
+    ]
+  },
+  mouse: { hint: 'Turn mouse support on or off:', options: ['on', 'off'] },
   workspace: { hint: 'Enter a workspace directory path.' },
   temp: { hint: 'Enter a temperature from 0 to 2.' },
   temperature: { hint: 'Enter a temperature from 0 to 2.' },
@@ -134,13 +192,15 @@ const SLASH_ARGUMENTS = {
     completionHint: 'Press Enter to switch modes.',
     options: [
       { value: 'plan', description: 'Read-only planning mode' },
-      { value: 'build', description: 'Make requested changes' }
+      { value: 'build', description: 'Make requested changes' },
+      { value: 'computer', description: 'Use programs on your desktop' }
     ]
   }
 };
 const MODE_COLORS = {
   build: [114, 205, 154],
-  plan: [111, 174, 225]
+  plan: [111, 174, 225],
+  computer: [240, 120, 120]
 };
 
 const CSI_KEYS = {
@@ -161,14 +221,24 @@ const CSI_KEYS = {
   '\x1b[1;5B': 'ctrl+down',
   '\x1b[1;2A': 'shift+up',
   '\x1b[1;2B': 'shift+down',
+  '\x1b[1;5C': 'word+right',
+  '\x1b[1;5D': 'word+left',
+  '\x1b[1;3C': 'word+right',
+  '\x1b[1;3D': 'word+left',
+  '\x1b[13;2u': 'newline',
+  '\x1b[13;5u': 'newline',
+  '\x1b[27;2;13~': 'newline',
+  '\x1b[27;5;13~': 'newline',
   '\x1b[2~': null,
-  '\x1b[Z': null,
+  '\x1b[Z': 'shift+tab',
   '\x1bOA': 'up',
   '\x1bOB': 'down',
   '\x1bOC': 'right',
   '\x1bOD': 'left',
   '\x1bOH': 'home',
-  '\x1bOF': 'end'
+  '\x1bOF': 'end',
+  '\x1bOQ': 'f2',
+  '\x1b[12~': 'f2'
 };
 
 const KEYBIND_ACTIONS = {
@@ -180,7 +250,10 @@ const KEYBIND_ACTIONS = {
   historyNext: 'ctrl+down',
   refresh: 'ctrl+l',
   copy: 'ctrl+y',
-  mode: 'tab'
+  mode: 'tab',
+  permissions: 'shift+tab',
+  search: 'ctrl+r',
+  editor: 'ctrl+g'
 };
 
 const CONTROL_KEYS = {
@@ -190,6 +263,7 @@ const CONTROL_KEYS = {
   0x04: 'ctrl+d',
   0x05: 'ctrl+e',
   0x06: 'ctrl+f',
+  0x07: 'ctrl+g',
   0x08: 'backspace',
   0x09: 'tab',
   0x0a: 'newline',
@@ -199,13 +273,26 @@ const CONTROL_KEYS = {
   0x0e: 'ctrl+n',
   0x0f: 'ctrl+o',
   0x10: 'ctrl+p',
+  0x12: 'ctrl+r',
+  0x14: 'ctrl+t',
   0x15: 'ctrl+u',
+  0x16: 'paste-image',
   0x17: 'ctrl+w',
   0x19: 'ctrl+y',
   0x7f: 'backspace'
 };
 
-const { stripAnsi, charWidth, visibleWidth, sanitize, sanitizeInput, truncatePlain, truncateVisible, padVisible, centerLine, wrapText } = require('../text');
+const { stripAnsi, charWidth, visibleWidth, sanitize, sanitizeInput, truncatePlain, truncateVisible, padVisible, centerLine, wrapText, hardWrap } = require('../text');
+
+function isLongPaste(text) {
+  return text.length > 400 || text.replace(/\n+$/, '').split('\n').length > 4;
+}
+
+function formatCount(value) {
+  const number = Number(value) || 0;
+  if (number < 1000) return String(number);
+  return (number / 1000).toFixed(number < 10000 ? 1 : 0) + 'k';
+}
 
 function layoutInput(chars, cursor, width) {
   const maxWidth = Math.max(4, Math.floor(width));
@@ -236,6 +323,7 @@ function layoutInput(chars, cursor, width) {
     col += cw;
     row.end = i + 1;
   }
+
   rows[rows.length - 1].end = chars.length;
 
   let cursorRow = rows.length - 1;
@@ -245,6 +333,7 @@ function layoutInput(chars, cursor, width) {
       break;
     }
   }
+
   const active = rows[cursorRow];
   let cursorCol = 0;
   const limit = Math.min(cursor, active.end);
@@ -255,12 +344,13 @@ function layoutInput(chars, cursor, width) {
   if (rows.length > visibleRows) {
     scroll = Math.max(0, Math.min(cursorRow - (visibleRows - 1), rows.length - visibleRows));
   }
+
   return { rows, cursorRow, cursorCol, visibleRows, scroll, width: maxWidth };
 }
 
 function detectTrueColor() {
   if (process.env.NO_COLOR) return false;
-  if (/truecolor|24bit/i.test(process.env.COLORTERM || '')) return true;
+  if (/truecolor|24bit/i.test(process.env.COLORTERM || '') || process.env.WT_SESSION) return true;
   try {
     return typeof process.stdout.hasColors === 'function' && process.stdout.hasColors(16777216);
   } catch (_) {
@@ -309,6 +399,44 @@ class Screen {
     this.onModeToggle = null;
     this.onNewConversation = null;
     this._keybindMap = {};
+    this.provider = options.provider || '';
+    this.branch = options.branch || '';
+    this.permissionMode = options.permissionMode || 'ask';
+    this.codeView = options.codeView === 'auto' ? 'auto' : 'collapsed';
+    this.mouse = options.mouse !== false;
+    this.welcome = options.welcome || {};
+    this.context = null;
+    this.todos = [];
+    this.queue = [];
+    this.pastes = new Map();
+    this.customCommands = [];
+    this.busySince = 0;
+    this.liveTokens = 0;
+    this.spinnerTick = 0;
+    this.onRewind = null;
+    this.onPermissionCycle = null;
+    this.onHistory = null;
+    this.onEditor = null;
+    this._bodyCache = new WeakMap();
+    this._detailCache = new WeakMap();
+    this._codeBlockClickTargets = new Map();
+    this._clickTargets = new Map();
+    this._panelCursor = null;
+    this._lastKeyAt = 0;
+    this._lastChunkAt = 0;
+    this._burst = null;
+    this._burstTimer = null;
+    this._burstLead = null;
+    this._lastPaste = null;
+    this._shortened = new Map();
+    this.onPasteImage = null;
+    this.jobs = 0;
+    this.spent = null;
+    this.computer = false;
+    this.voice = '';
+    this.voiceLevel = 0;
+    this._toolId = 0;
+    this._escapeAt = 0;
     this._cols = options.cols || null;
     this._rows = options.rows || null;
     this._trueColor = detectTrueColor();
@@ -317,6 +445,14 @@ class Screen {
     this._animTimer = null;
     this._logoAnimTimer = null;
     this._logoAnimTick = 0;
+    this._logoClock = null;
+    this.animations = options.animations !== false;
+    this._motionUntil = 0;
+    this._born = new WeakMap();
+    this._quietItems = false;
+    this._shown = { tokens: 0, context: null };
+    this._busyEndedAt = 0;
+    this._renderCost = 0;
     this._noticeTimer = null;
     this._completionNoticeTimer = null;
     this._exitTimer = null;
@@ -333,29 +469,25 @@ class Screen {
     if (this.started) return;
     if (!this.interactive) return;
     this.started = true;
-    this.stdout.write(ESC + '?1049h');
-    this.stdout.write(ESC + '?25l');
-    this.stdout.write(ESC + '?2004h');
-    this.stdout.write(ESC + '?1000h');
-    this.stdout.write(ESC + '?1006h');
-    this.stdout.write('\x1b]0;fynext\x07');
-    try {
-      this.stdin.setRawMode(true);
-    } catch (_) {
-      /* yoksay */
-    }
+    this._enterTerminal();
+    this._setTitle();
     this.stdin.setEncoding('utf8');
     this.stdin.resume();
     this.stdin.on('data', this._onData);
     this.stdout.on('resize', this._onResize);
     this._syncLogoAnimation();
-    this.render();
+    this.redraw();
   }
 
   stop() {
     if (!this.started) return;
     if (this.pendingSecret) this._finishSecret(null);
     this.started = false;
+    if (this.pendingConfirm) {
+      const pending = this.pendingConfirm;
+      this.pendingConfirm = null;
+      pending.resolve(false);
+    }
     if (this.pendingSelection) {
       const pending = this.pendingSelection;
       this.pendingSelection = null;
@@ -370,6 +502,8 @@ class Screen {
     if (this._completionNoticeTimer) clearTimeout(this._completionNoticeTimer);
     if (this._exitTimer) clearTimeout(this._exitTimer);
     if (this._escTimer) clearTimeout(this._escTimer);
+    clearTimeout(this._burstTimer);
+    this._burst = null;
     if (this._modeTransitionTimer) clearInterval(this._modeTransitionTimer);
     this._renderTimer = null;
     this._animTimer = null;
@@ -379,16 +513,8 @@ class Screen {
     this._exitTimer = null;
     this._escTimer = null;
     this._modeTransitionTimer = null;
-    try {
-      this.stdin.setRawMode(false);
-    } catch (_) {
-      /* yoksay */
-    }
-    this.stdout.write(ESC + '?1006l');
-    this.stdout.write(ESC + '?1000l');
-    this.stdout.write(ESC + '?2004l');
-    this.stdout.write(ESC + '?25h');
-    this.stdout.write(ESC + '?1049l');
+    this._leaveTerminal();
+    if (this.stdin.pause) this.stdin.pause();
     this.stdout.write('\x1b]0;Terminal\x07');
   }
 
@@ -464,7 +590,7 @@ class Screen {
   }
 
   setMode(mode) {
-    if (mode !== 'build' && mode !== 'plan') throw new Error('Invalid mode: ' + mode);
+    if (!MODE_COLORS[mode]) throw new Error('Invalid mode: ' + mode);
     if (this.mode === mode) return;
     const from = this._modeColor.slice();
     const to = MODE_COLORS[mode];
@@ -490,14 +616,35 @@ class Screen {
   setInfo(patch) {
     const next = patch || {};
     if (next.model != null) this.model = String(next.model);
+    if (next.provider != null) this.provider = String(next.provider);
     if (next.cwd != null) this.cwd = String(next.cwd);
+    if (next.branch != null) this.branch = String(next.branch);
     if (next.status != null) this.status = String(next.status);
     if (next.usage != null) this.usage = String(next.usage);
+    if (next.permissionMode != null) this.permissionMode = String(next.permissionMode);
+    if (next.context !== undefined) this.context = next.context;
+    if (next.spent !== undefined) this.spent = next.spent;
+    if (next.computer != null) this.computer = !!next.computer;
+    if (next.jobs != null) this.jobs = Number(next.jobs) || 0;
+    if (next.liveTokens != null) this.liveTokens = Number(next.liveTokens) || 0;
     this.scheduleRender();
   }
 
   setBusy(value) {
-    this.busy = !!value;
+    const next = !!value;
+    if (next && !this.busy) {
+      this.busySince = Date.now();
+      this.liveTokens = 0;
+    }
+    if (!next) this.busySince = 0;
+    const ended = this.busy && !next;
+    this.busy = next;
+    if (ended) {
+      this._busyEndedAt = Date.now();
+      this._animate(900);
+    }
+    this._syncTimer();
+    this._setTitle();
     this.scheduleRender();
   }
 
@@ -572,12 +719,16 @@ class Screen {
     this.input = [];
     this.cursor = 0;
     this.busy = false;
+    this.busySince = 0;
     this.headerMode = true;
     this.scrollAnchor = null;
     this.pendingConfirm = null;
     this.notice = '';
     this.completionNotice = '';
-    this.thinkingExpanded = false;
+    this.todos = [];
+    this.queue = [];
+    this.pastes = new Map();
+    this.context = null;
     this.histIndex = this.history.length;
     this.draft = null;
     this._syncLogoAnimation();
@@ -590,7 +741,9 @@ class Screen {
   }
 
   user(text) {
-    this.items.push({ kind: 'user', text: String(text == null ? '' : text) });
+    // The conversation shows the short form; the model received all of it.
+    const value = String(text == null ? '' : text);
+    this.items.push({ kind: 'user', text: this._shortened.get(value) || value });
     this.headerMode = false;
     this._syncLogoAnimation();
     this.scrollAnchor = null;
@@ -598,6 +751,7 @@ class Screen {
   }
 
   restoreConversation(messages) {
+    this._quietItems = true;
     this.items = [];
     for (const message of messages || []) {
       if (!message || !['user', 'assistant'].includes(message.role) || !message.content) continue;
@@ -611,7 +765,7 @@ class Screen {
 
   beginThinking() {
     const last = this.items[this.items.length - 1];
-    if (!last || last.kind !== 'assistant') {
+    if (!last || last.kind !== 'assistant' || last.text) {
       this.items.push({ kind: 'assistant', text: '', thinking: true, progress: '' });
     } else {
       last.thinking = true;
@@ -660,27 +814,45 @@ class Screen {
     if (last && last.kind === 'assistant') {
       const text = String(last.text || '').trim();
       const marked = liveStatusFromText(text);
+      last.thinking = false;
       if (!text || (status && (normalizeStatus(text) === normalizeStatus(status) || marked === normalizeStatus(status)))) {
         this.items.pop();
       }
     }
+    const values = args && typeof args === 'object' ? args : {};
+    this._toolId += 1;
+    const id = this._toolId;
     this.items.push({
       kind: 'tool',
+      id,
       name: String(name || 'tool'),
       action: sanitize(status || describeToolAction(name, args)),
+      command: name === 'shell_exec' ? sanitize(values.command || '') : '',
+      path: values.path || values.destination || '',
       status: 'running',
+      live: '',
       summary: ''
     });
     this._syncTimer();
     this.scheduleRender();
+    return id;
   }
 
-  toolEnd(name, ok, summary) {
+  toolEnd(name, ok, summary, detail) {
+    const extra = detail || {};
     for (let i = this.items.length - 1; i >= 0; i -= 1) {
       const item = this.items[i];
-      if (item.kind === 'tool' && item.status === 'running') {
-        item.status = ok ? 'ok' : 'error';
+      if (item.kind === 'tool' && item.status === 'running' && (extra.id == null || item.id === extra.id)) {
+        item.endedAt = Date.now();
+        this._animate(750);
+        item.status = extra.declined ? 'declined' : ok && !extra.failed ? 'ok' : 'error';
         item.summary = truncatePlain(sanitize(summary || '').replace(/\s+/g, ' ').trim(), 240);
+        item.output = sanitize(extra.output || '');
+        item.diff = extra.diff && extra.diff.rows && extra.diff.rows.length ? extra.diff : null;
+        if (extra.path) item.path = extra.path;
+        item.live = '';
+        // The task panel already shows the result of a list update.
+        if (item.name === 'todo_write' && item.status === 'ok') this.items.splice(i, 1);
         break;
       }
     }
@@ -705,21 +877,49 @@ class Screen {
   }
 
   confirm(question, options) {
+    const opts = options || {};
+    const draft = this.input.slice();
+    const draftCursor = this.cursor;
     return new Promise((resolve) => {
+      const reasons = Array.isArray(opts.reasons) ? opts.reasons.map((reason) => sanitize(reason)) : [];
       this.pendingConfirm = {
-        question: String(question == null ? 'Onay?' : question),
-        allowAlways: !options || options.allowAlways !== false,
-        centered: !!(options && options.centered),
-        approval: !!(options && options.approval),
-        resolve
+        question: sanitize(question == null ? 'Continue?' : question),
+        title: sanitize(opts.title || (opts.approval ? 'Approval needed' : 'Please confirm')),
+        allowAlways: opts.allowAlways !== false && !reasons.length,
+        alwaysLabel: opts.alwaysLabel ? sanitize(opts.alwaysLabel) : '',
+        yesLabel: opts.yesLabel,
+        noLabel: opts.noLabel,
+        approval: !!opts.approval,
+        feedback: !!opts.feedback,
+        command: opts.command != null ? String(opts.command) : null,
+        cwd: opts.cwd || '',
+        path: opts.path || '',
+        diff: opts.diff || null,
+        reasons,
+        scroll: 0,
+        typing: !!opts.freeText,
+        freeText: !!opts.freeText,
+        selected: 0,
+        // A key meant for the message being typed must not approve anything.
+        armedAt: Date.now() + (Date.now() - this._lastKeyAt < 1200 ? 450 : 0),
+        resolve: (value) => {
+          this.input = draft;
+          this.cursor = draftCursor;
+          this._setTitle();
+          resolve(value);
+        }
       };
+      // For a risky action, Enter alone must not be enough.
+      if (reasons.length) this.pendingConfirm.selected = this._confirmChoices().length - 1;
       this.input = [];
       this.cursor = 0;
+      if (this.interactive && this.started && opts.approval) this.stdout.write('\x07');
+      this._setTitle();
       this.scheduleRender();
     });
   }
 
-  selectOption(question, options, current) {
+  selectOption(question, options, current, extra) {
     const choices = [];
     const seen = new Set();
     for (const option of options || []) {
@@ -728,20 +928,27 @@ class Screen {
       seen.add(value);
       choices.push({
         value,
-        label: typeof option === 'string' ? value : option.label || value,
-        description: typeof option === 'string' ? '' : option.description || ''
+        label: sanitize(typeof option === 'string' ? value : option.label || value).replace(/\s+/g, ' '),
+        description: sanitize(typeof option === 'string' ? '' : option.description || '').replace(/\s+/g, ' ')
       });
     }
     if (!choices.length) return Promise.resolve(null);
+    const draft = this.input.slice();
     return new Promise((resolve) => {
       this.input = [];
       this.cursor = 0;
       this.pendingSelection = {
-        question: String(question || 'Select an option'),
+        question: sanitize(question || 'Select an option'),
+        detail: extra && extra.detail ? sanitize(extra.detail) : '',
         options: choices,
+        query: '',
         selected: Math.max(0, choices.findIndex((choice) => choice.value === current)),
         current,
-        resolve
+        resolve: (value) => {
+          this.input = draft;
+          this.cursor = draft.length;
+          resolve(value);
+        }
       };
       this.scheduleRender();
     });
@@ -749,17 +956,11 @@ class Screen {
 
   _openCommandPalette() {
     if (this.busy || this.pendingConfirm || this.pendingSelection) return;
-    const seen = new Set();
-    const options = [];
-    for (const command of SLASH_COMMANDS) {
-      if (seen.has(command.name)) continue;
-      seen.add(command.name);
-      options.push({
-        value: '/' + command.name + (command.takesArgs ? ' ' : ''),
-        label: '/' + command.name,
-        description: command.description
-      });
-    }
+    const options = this._commands().map((command) => ({
+      value: '/' + command.name + (command.takesArgs ? ' ' : ''),
+      label: '/' + command.name,
+      description: command.description
+    }));
     this.selectOption('Command palette', options).then((value) => {
       if (value) this.setInput(value);
     });
@@ -791,52 +992,79 @@ class Screen {
       this._renderScheduled = false;
       this._renderTimer = null;
       this.render();
-    }, 12);
+    }, this.busy ? 30 : 10);
   }
 
   _syncLogoAnimation() {
-    const shouldAnimate = this.started && this.headerMode;
+    const shouldAnimate = this.started && this.headerMode && this.animations;
     if (shouldAnimate && !this._logoAnimTimer) {
+      this._logoClock = 0;
+      let last = Date.now();
       this._logoAnimTimer = setInterval(() => {
-        const cursorVisible =
-          !(this.pendingConfirm && this.pendingConfirm.centered) &&
-          (!this.busy || this.pendingConfirm) &&
-          !this.pendingSelection;
-        if (cursorVisible) return;
-        this._logoAnimTick = (this._logoAnimTick + 1) % 32;
-        this.scheduleRender();
-      }, 90);
+        const now = Date.now();
+        // After sleep or a stall, carry on instead of jumping ahead.
+        const step = Math.min(120, Math.max(0, now - last));
+        last = now;
+        const before = phaseAt(this._logoClock);
+        // The word stays while a message is being typed or a menu is open.
+        const calm = this.input.length > 0 || this.pendingSelection || this.pendingConfirm || this.pendingSecret || this.commandResult || this._suspended;
+        if (before.kind === 'hold' && calm && before.time + step >= TIMING.hold) return;
+        this._logoClock += step;
+        const phase = phaseAt(this._logoClock);
+        if (phase.kind !== 'hold' || before.kind !== 'hold') {
+          this._logoAnimTick = 0;
+          this.scheduleRender();
+          return;
+        }
+        // One slow sweep every few seconds; nothing is drawn in between.
+        const tick = Math.floor(phase.time / 90) % 60;
+        if (tick !== this._logoAnimTick) {
+          this._logoAnimTick = tick;
+          if (tick <= 32) this.scheduleRender();
+        }
+      }, 30);
     } else if (!shouldAnimate && this._logoAnimTimer) {
       clearInterval(this._logoAnimTimer);
       this._logoAnimTimer = null;
       this._logoAnimTick = 0;
+      this._logoClock = null;
     }
   }
 
   render() {
-    if (!this.started) return;
+    if (!this.started || this._suspended) return;
     const { cols, rows } = this.dimensions();
     const frame = this._compose(cols, rows);
-    const dimBackground = !!(this.commandResult || (this.pendingConfirm && this.pendingConfirm.centered));
+    const dimBackground = !!this.commandResult;
     const background = dimBackground ? '\x1b[48;5;233m' : C.bgDark;
-    let out = ESC + '?25l';
+    const size = `${cols}x${rows}`;
+    const full = this._frameSize !== size || !this._frameLines;
+    let changed = full ? C.reset + ESC + '2J' : '';
+    const next = new Array(rows);
     for (let i = 0; i < rows; i += 1) {
       const line = frame.lines[i] || '';
       const isDialogRow = frame.dialogRows && frame.dialogRows.has(i);
       const dim = dimBackground && !isDialogRow ? '\x1b[2m' : '';
-      const restoreStyle = '\x1b[0m' + dim + background;
+      // Unstyled text must follow the theme, not the terminal's own colour.
+      const base = background + (dimBackground ? '' : C.text) + dim;
+      const restoreStyle = '\x1b[0m' + base;
       const painted = isDialogRow
         ? background + line
-        : background + dim + line.replace(/\x1b\[0m/g, restoreStyle);
-      out += ESC + (i + 1) + ';1H' + painted + background + ESC + 'K' + C.reset;
+        : base + line.replace(/\x1b\[0m/g, restoreStyle);
+      next[i] = painted;
+      // Only rows that differ are sent, which removes flicker over slow links.
+      if (full || this._frameLines[i] !== painted) {
+        changed += ESC + (i + 1) + ';1H' + painted + background + ESC + 'K' + C.reset;
+      }
     }
-    if (frame.cursor) {
-      out += ESC + frame.cursor.row + ';' + frame.cursor.col + 'H';
-      out += ESC + '?25h';
-    } else {
-      out += ESC + '?25l';
-    }
-    this.stdout.write(out);
+    this._frameLines = next;
+    this._frameSize = size;
+    const cursor = frame.cursor
+      ? ESC + frame.cursor.row + ';' + frame.cursor.col + 'H' + ESC + '?25h'
+      : ESC + '?25l';
+    if (!changed && cursor === this._frameCursor) return;
+    this._frameCursor = cursor;
+    this.stdout.write(ESC + '?2026h' + (changed ? ESC + '?25l' + changed : '') + cursor + ESC + '?2026l');
   }
 
   renderToString(cols, rows) {
@@ -851,11 +1079,40 @@ class Screen {
   }
 
   _compose(cols, rows) {
-    const frame = this.headerMode ? this._composeHeader(cols, rows) : this._composeChat(cols, rows);
+    const lines = new Array(rows).fill('');
+    lines[0] = this._topBar(cols);
+    lines[1] = this._rule(cols);
+    const { layout, boxLines, above, boxTop, chatTop, chatHeight, contentCols, panelCursor } = this._chatGeometry(cols, rows);
+    const { boxX } = this._boxGeometry(cols);
+
+    if (this.headerMode) {
+      const available = Math.max(0, boxTop - 2);
+      if (available > 0) {
+        const welcome = this._welcomeLines(Math.max(18, cols - 2), available);
+        const start = 2 + Math.max(0, Math.floor((available - welcome.length) / 2));
+        for (let i = 0; i < welcome.length && start + i < boxTop; i += 1) lines[start + i] = ' ' + welcome[i];
+      }
+    } else if (chatHeight > 0) {
+      const all = this._chatLines(contentCols);
+      const end = this.scrollAnchor == null ? all.length : Math.min(all.length, Math.max(0, this.scrollAnchor));
+      const slice = all.slice(Math.max(0, end - chatHeight), end);
+      for (let i = 0; i < chatHeight; i += 1) lines[chatTop + i] = '  ' + (slice[i] || '');
+    }
+    for (let i = 0; i < above.length && boxTop + i < rows - 1; i += 1) lines[boxTop + i] = above[i];
+    const inputTop = boxTop + above.length;
+    for (let i = 0; i < boxLines.length && inputTop + i < rows - 1; i += 1) lines[inputTop + i] = ' '.repeat(boxX) + boxLines[i];
+    lines[rows - 1] = this._statusLine(cols);
+
+    let cursor = null;
+    const at = (row, col) => ({ row: Math.max(1, Math.min(rows - 1, row)), col: Math.max(1, Math.min(cols, col)) });
+    if (panelCursor) cursor = at(inputTop + 1 + panelCursor.row, boxX + panelCursor.col);
+    else if (!this.pendingConfirm && !this.pendingSelection) {
+      cursor = at(inputTop + 2 + (layout.cursorRow - layout.scroll), boxX + 5 + layout.cursorCol);
+    }
+    const frame = { lines, cursor };
     if (this.commandResult) {
       frame.dialogRows = this._drawCommandResultDialog(frame.lines, cols, rows);
-    } else if (this.pendingConfirm && this.pendingConfirm.centered) {
-      frame.dialogRows = this._drawConfirmDialog(frame.lines, cols, rows);
+      frame.cursor = null;
     }
     return frame;
   }
@@ -865,6 +1122,7 @@ class Screen {
     this.commandResult = {
       text: opts.markup ? String(text == null ? '' : text) : sanitize(text),
       error: !!opts.error,
+      title: opts.title || '',
       scroll: 0
     };
     this.scheduleRender();
@@ -872,7 +1130,7 @@ class Screen {
 
   _drawCommandResultDialog(lines, cols, rows) {
     const result = this.commandResult;
-    const width = Math.max(12, Math.min(96, cols - 2));
+    const width = Math.max(12, Math.min(110, cols - 2));
     const innerWidth = width - 4;
     const body = wrapText(result.text, innerWidth);
     const height = Math.min(rows, Math.max(5, Math.min(body.length + 3, rows - 2)));
@@ -880,7 +1138,7 @@ class Screen {
     const maxScroll = Math.max(0, body.length - bodyRows);
     result.scroll = Math.max(0, Math.min(result.scroll, maxScroll));
     const visibleBody = body.slice(result.scroll, result.scroll + bodyRows);
-    const title = result.error ? 'Command error' : 'Command result';
+    const title = result.title || (result.error ? 'Command error' : 'Command result');
     const topPrefix = '╭─ ' + C.accent + title + C.reset + ' ';
     const top = topPrefix + '─'.repeat(Math.max(0, width - visibleWidth(topPrefix) - 1)) + '╮';
     const footer = C.grayDim + '↑/↓ scroll  ·  Enter/Esc close' + C.reset;
@@ -930,113 +1188,44 @@ class Screen {
     return true;
   }
 
-  _drawConfirmDialog(lines, cols, rows) {
-    const width = Math.max(12, Math.min(this.pendingConfirm.approval ? 76 : 68, cols - 2));
-    const innerWidth = width - 4;
-    const question = wrapText(this.pendingConfirm.question, innerWidth);
-    const answer = this.getInput();
-    const content = this.pendingConfirm.approval
-      ? [
-          C.redBright + C.bold + '⚠  APPROVAL REQUIRED' + C.reset,
-          C.white + C.bold + 'fynext is waiting for approval to continue' + C.reset,
-          '',
-          ...question,
-          '',
-          C.green + C.bold + '[Y] ALLOW' + C.reset + '     ' + C.redBright + C.bold + '[N] DENY' + C.reset,
-          C.grayDim + 'Type Y/N and press Enter · Enter/Esc: deny' + C.reset
-        ]
-      : [
-          C.accent + C.bold + 'Restore previous conversation?' + C.reset,
-          ...question,
-          '',
-          C.green + '[Y] Yes' + C.reset + '    ' + C.red + '[N] No' + C.reset,
-          'Answer: ' + (answer || C.grayDim + '(type Y/N and press Enter)' + C.reset),
-          C.grayDim + 'Empty Enter: No · Esc: No' + C.reset
-        ];
-    const height = Math.min(rows, content.length + 2);
-    const startRow = Math.max(0, Math.floor((rows - height) / 2));
-    const topPrefix = this.pendingConfirm.approval
-      ? '╭─ ' + C.redBright + C.bold + 'fynext · TOOL APPROVAL' + C.reset + ' '
-      : '╭─ ' + C.accent + 'fynext' + C.reset + ' ';
-    const borderStyle = this.pendingConfirm.approval ? C.orange : '';
-    const top = borderStyle + topPrefix + '─'.repeat(Math.max(0, width - visibleWidth(topPrefix) - 1)) + '╮' + C.reset;
-    const bottom = borderStyle + '╰' + '─'.repeat(width - 2) + '╯' + C.reset;
-    const panelize = (text) =>
-      C.bgPanel + text.replace(/\x1b\[0m/g, '\x1b[0m' + C.bgPanel) + C.bgPanel;
-    const modalLines = [panelize(top)];
-    for (const text of content.slice(0, height - 2)) {
-      const line = truncateVisible(text, innerWidth);
-      modalLines.push(
-        panelize((this.pendingConfirm.approval ? C.orange : C.border) + '│' + C.reset + ' ' + line +
-        ' '.repeat(Math.max(0, innerWidth - visibleWidth(line))) + ' ' +
-        (this.pendingConfirm.approval ? C.orange : C.border) + '│' + C.reset)
-      );
-    }
-    modalLines.push(panelize(bottom));
-    const dialogRows = new Set();
-    for (let i = 0; i < modalLines.length && startRow + i < rows; i += 1) {
-      const line = modalLines[i];
-      const row = startRow + i;
-      lines[row] = ' '.repeat(Math.max(0, Math.floor((cols - visibleWidth(line)) / 2))) + line;
-      dialogRows.add(row);
-    }
-    return dialogRows;
-  }
-
   _boxGeometry(cols) {
-    const boxW = Math.min(96, Math.max(24, cols - 4));
-    const boxX = Math.max(0, Math.floor((cols - boxW) / 2));
-    return { boxW, boxX, innerW: Math.max(4, boxW - 6) };
-  }
-
-  _showBox() {
-    return true;
+    const boxW = Math.max(18, cols - 2);
+    return { boxW, boxX: 1, innerW: Math.max(4, boxW - 6) };
   }
 
   _boxTitle() {
     if (this.pendingSecret) return this.pendingSecret.prompt;
-    if (this.pendingConfirm) return 'approval';
-    if (this.pendingSelection) return this.pendingSelection.question;
-    if (this.busy) return 'response';
-    return 'message';
+    return '';
   }
 
   _boxHint() {
-    if (this.pendingSecret) return 'Type API key (hidden)  ' + S.sep + '  Enter save  ' + S.sep + '  Esc cancel';
-    if (this.pendingConfirm) {
-      return this.pendingConfirm.allowAlways
-        ? 'y / n / a (always allow)  ' + S.sep + '  Enter'
-        : 'y / n  ' + S.sep + '  Enter';
-    }
-    if (this.pendingSelection) return '↑/↓ select  ' + S.sep + '  Enter confirm  ' + S.sep + '  Esc cancel';
-    if (this.busy) return 'Ctrl+C stop';
-    return 'Enter send  ' + S.sep + '  Tab mode  ' + S.sep + '  @ file  ' + S.sep + '  Ctrl+P palette';
+    if (this.pendingSecret) return 'Typing is hidden  ' + S.sep + '  Enter save  ' + S.sep + '  Esc cancel';
+    return '';
   }
 
   _selectionVisibleRows() {
     if (!this.pendingSelection) return 1;
-    return Math.max(
-      1,
-      Math.min(MAX_INPUT_ROWS, this.pendingSelection.options.length, this.dimensions().rows - 7)
-    );
+    const room = this.dimensions().rows - 9;
+    return Math.max(1, Math.min(12, this._selectionOptions().length || 1, room));
   }
 
   _slashSuggestions() {
-    if (this.busy || this.pendingConfirm || this.pendingSelection) return [];
-    const text = this.getInput();
-    const beforeCursor = text.slice(0, this.cursor);
+    if (this.busy || this.pendingConfirm || this.pendingSelection || this.pendingSecret) return [];
+    const beforeCursor = this.input.slice(0, this.cursor).join('');
     if (!beforeCursor.startsWith('/') || /\s/.test(beforeCursor)) return [];
     const query = beforeCursor.slice(1).toLocaleLowerCase('tr');
-    const matches = SLASH_COMMANDS.filter((command) =>
-      command.name.toLocaleLowerCase('tr').startsWith(query)
-    );
+    const commands = this._commands();
+    const starting = commands.filter((command) => command.name.toLocaleLowerCase('tr').startsWith(query));
+    const matches = starting.length
+      ? starting
+      : commands.filter((command) => query.length > 1 && command.name.toLocaleLowerCase('tr').includes(query));
     if (this.slashSelection >= matches.length) this.slashSelection = Math.max(0, matches.length - 1);
     return matches;
   }
 
   _slashArgumentState() {
     if (this.busy || this.pendingConfirm || this.pendingSelection) return null;
-    const beforeCursor = this.getInput().slice(0, this.cursor);
+    const beforeCursor = this.input.slice(0, this.cursor).join('');
     const match = /^\/([^\s]+)\s+([\s\S]*)$/.exec(beforeCursor);
     if (!match) return null;
     const command = match[1].toLowerCase();
@@ -1095,13 +1284,13 @@ class Screen {
     const option = state.matches[this.slashSelection];
     if (!option) return false;
     const text = this.getInput();
-    const before = text.slice(0, this.cursor);
+    const before = this.input.slice(0, this.cursor).join('');
     const commandEnd = before.indexOf(' ');
     if (commandEnd < 0) return false;
     let argumentStart = commandEnd + 1;
     while (argumentStart < before.length && /\s/.test(before[argumentStart])) argumentStart += 1;
     while (argumentStart > commandEnd + 1 && /\s/.test(before[argumentStart - 1])) argumentStart -= 1;
-    const next = before.slice(0, argumentStart) + option.value + ' ' + text.slice(this.cursor);
+    const next = before.slice(0, argumentStart) + option.value + ' ' + this.input.slice(this.cursor).join('');
     this.input = Array.from(next);
     this.cursor = Array.from(before.slice(0, argumentStart) + option.value + ' ').length;
     this.slashSelection = 0;
@@ -1111,11 +1300,11 @@ class Screen {
 
   _workspaceFiles() {
     const now = Date.now();
-    if (this._fileCache && now - this._fileCacheAt < 3000) return this._fileCache;
+    if (this._fileCache && now - this._fileCacheAt < 5000) return this._fileCache;
     const ignored = new Set(['node_modules', '.git', '.archive', '.fynext', '.idea', 'dist', 'out', 'coverage']);
     const files = [];
     const walk = (directory, depth) => {
-      if (depth > 5 || files.length >= 500) return;
+      if (depth > 8 || files.length >= 3000) return;
       let entries;
       try {
         entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -1123,7 +1312,7 @@ class Screen {
         return;
       }
       for (const entry of entries) {
-        if (files.length >= 500) return;
+        if (files.length >= 3000) return;
         if (entry.name.startsWith('.') && entry.name !== '.gitignore') continue;
         const absolute = path.join(directory, entry.name);
         if (entry.isDirectory()) {
@@ -1140,16 +1329,13 @@ class Screen {
   }
 
   _mentionSuggestions() {
-    if (this.busy || this.pendingConfirm || this.pendingSelection) return [];
-    const before = this.getInput().slice(0, this.cursor);
+    if (this.pendingConfirm || this.pendingSelection || this.pendingSecret) return [];
+    const before = this.input.slice(0, this.cursor).join('');
     const at = before.lastIndexOf('@');
-    if (at < 0) return [];
+    if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return [];
     const token = before.slice(at + 1);
     if (/\s/.test(token)) return [];
-    const query = token.toLocaleLowerCase('tr');
-    const matches = this._workspaceFiles()
-      .filter((file) => file.toLocaleLowerCase('tr').includes(query))
-      .slice(0, 20);
+    const matches = fuzzyFilter(token, this._workspaceFiles()).slice(0, 20);
     if (this.mentionSelection >= matches.length) {
       this.mentionSelection = Math.max(0, matches.length - 1);
     }
@@ -1190,11 +1376,11 @@ class Screen {
 
   _acceptMention(file) {
     const text = this.getInput();
-    const before = text.slice(0, this.cursor);
+    const before = this.input.slice(0, this.cursor).join('');
     const at = before.lastIndexOf('@');
     if (at < 0) return false;
-    const inserted = '@' + file;
-    const next = text.slice(0, at) + inserted + ' ' + text.slice(this.cursor);
+    const inserted = /\s/.test(file) ? `@"${file}"` : '@' + file;
+    const next = text.slice(0, at) + inserted + ' ' + this.input.slice(this.cursor).join('');
     this.input = Array.from(next);
     this.cursor = Array.from(text.slice(0, at) + inserted + ' ').length;
     this.mentionSelection = 0;
@@ -1202,45 +1388,36 @@ class Screen {
     return true;
   }
 
+  /** Everything between the conversation and the input: tasks, activity, queue, suggestions. */
   _suggestionLines(cols) {
+    const before = this._todoLines(cols).concat(this._activityLines(cols));
+    if (!this.pendingConfirm && !this.pendingSelection) {
+      for (const text of this.queue.slice(-3)) {
+        before.push(' ' + C.grayDim + S.up2 + ' next: ' + truncatePlain((this._shortened.get(text) || text).replace(/\s+/g, ' '), Math.max(8, cols - 12)) + C.reset);
+      }
+    }
     const state = this._activeSuggestions();
-    const completionNotice = this._completionNoticeLines(cols);
+    const lines = before.concat(this._completionNoticeLines(cols));
     if (!state || !state.items.length) {
       const argumentState = this._slashArgumentState();
-      if (!argumentState || !argumentState.hint) return completionNotice;
-      const { boxW } = this._boxGeometry(cols);
-      const text = truncatePlain('  ' + argumentState.hint, Math.max(1, boxW - 4));
-      const padding = ' '.repeat(Math.max(0, boxW - 2 - visibleWidth(text)));
-      return completionNotice.concat([
-        C.border + '│' + C.reset + ' ' + C.grayDim + text + C.reset +
-          padding + C.border + '│' + C.reset
-      ]);
+      if (!argumentState || !argumentState.hint) {
+        return lines.length || this.headerMode || this.dimensions().rows < 16 ? lines : [''];
+      }
+      return lines.concat(['   ' + C.grayDim + truncatePlain(argumentState.hint, Math.max(1, cols - 5)) + C.reset]);
     }
-    const { boxW } = this._boxGeometry(cols);
     const { rows } = this.dimensions();
     const layout = this._layout();
-    const maxRows = Math.max(1, Math.min(6, rows - layout.visibleRows - 7));
-    const start = Math.max(
-      0,
-      Math.min(state.selected - maxRows + 1, state.items.length - maxRows)
-    );
+    const maxRows = Math.max(1, Math.min(8, rows - layout.visibleRows - before.length - 7));
+    const start = Math.max(0, Math.min(state.selected - maxRows + 1, state.items.length - maxRows));
     const visible = state.items.slice(start, start + maxRows);
-    return completionNotice.concat(visible.map((item, index) => {
+    const labelWidth = Math.min(Math.floor(cols * 0.6), Math.max(...state.items.map((item) => visibleWidth(item.label))));
+    return lines.concat(visible.map((item, index) => {
       const selected = start + index === state.selected;
-      const marker = selected ? '› ' : '  ';
-      const label = item.label;
-      const suffix = item.description ? '  ' + item.description : '';
-      const plain = marker + label + suffix;
-      const clipped = truncatePlain(plain, Math.max(1, boxW - 4));
-      const padding = ' '.repeat(Math.max(0, boxW - 2 - visibleWidth(clipped)));
-      const visibleLabel = clipped.slice(0, marker.length + label.length);
-      const visibleSuffix = clipped.slice(marker.length + label.length);
-      const styled =
-        selected
-          ? C.bgPanel + C.cyan + C.bold + visibleLabel + C.reset + C.bgPanel + C.grayDim + visibleSuffix + C.reset
-          : C.grayDim + marker + C.text + visibleLabel.slice(marker.length) + C.reset + C.grayDim + visibleSuffix + C.reset;
-      return C.border + '│' + C.reset + ' ' + styled +
-        padding + C.border + '│' + C.reset;
+      const label = padVisible(truncatePlain(item.label, labelWidth), labelWidth);
+      const description = truncatePlain(item.description || '', Math.max(0, cols - labelWidth - 8));
+      return selected
+        ? ' ' + C.accent + S.prompt + ' ' + C.white + C.bold + label + C.reset + C.gray + (description ? '  ' + description : '') + C.reset
+        : '   ' + C.accentBright + label + C.reset + C.grayDim + (description ? '  ' + description : '') + C.reset;
     }));
   }
 
@@ -1258,200 +1435,120 @@ class Screen {
   }
 
   _boxLines(layout, cols) {
-    const { boxW, innerW } = this._boxGeometry(cols);
-    const border = C.border;
-    const title = truncatePlain(this._boxTitle(), Math.max(4, boxW - 12));
-    const label = ' ' + title + ' ';
-    const topUsed = 2 + visibleWidth(label);
-    const topFill = Math.max(0, boxW - topUsed - 1);
-    const top =
-      border + '╭─' + C.accent + label + border + '─'.repeat(topFill) + '╮' + C.reset;
+    this._panelCursor = null;
+    if (this.pendingSelection) return this._selectionLines(cols);
+    if (this.pendingConfirm) return this._confirmLines(cols);
 
+    const typed = this.input.length > 0;
+    const shell = !this.pendingSecret && this.input[0] === '!';
+    const tone = this.pendingSecret ? C.yellow : shell ? C.yellow : this.mode === 'computer' ? C.red : this.mode === 'plan' ? C.blue : this.busy ? C.border : C.accentDark;
+    const marker = (shell ? C.yellow + '!' : C.accent + S.prompt) + C.reset + ' ';
     const rows = [];
-    if (this.pendingSelection) {
-      const selection = this.pendingSelection;
-      const visibleRows = this._selectionVisibleRows();
-      const start = Math.max(0, Math.min(
-        selection.selected - Math.floor(visibleRows / 2),
-        selection.options.length - visibleRows
-      ));
-      for (let i = 0; i < visibleRows; i += 1) {
-        const index = start + i;
-        const option = selection.options[index];
-        if (!option) {
-          rows.push('');
-          continue;
-        }
-        const marker = index === selection.selected ? '› ' : '  ';
-        const current = option.value === selection.current ? ' (current)' : '';
-        rows.push(
-          (index === selection.selected ? C.cyan + C.bold : C.text) +
-          marker + truncatePlain(option.label + current, Math.max(1, innerW - 2)) + C.reset
-        );
-      }
-    } else if (this.pendingConfirm) {
-      const typed = this.getInput();
-      rows.push(typed || '');
-    } else if (this.busy) {
-      rows.push(
-        C.grayDim + 'Generating response' + '.'.repeat(1 + (this.thinkingTick % 3)) + C.reset
-      );
-    } else {
-      const start = layout.scroll;
-      const end = start + layout.visibleRows;
-      for (let i = start; i < end; i += 1) rows.push((layout.rows[i] && layout.rows[i].text) || '');
+    for (let i = layout.scroll; i < layout.scroll + layout.visibleRows; i += 1) {
+      const text = (layout.rows[i] && layout.rows[i].text) || '';
+      rows.push((i === 0 ? marker : '  ') + C.text + text + C.reset);
     }
-
-    while (rows.length < layout.visibleRows) rows.push('');
-
-    const marker = this.pendingSelection ? '  ' : this.pendingConfirm ? '? ' : this.busy ? '◐ ' : S.prompt + ' ';
-    const content = rows.map((row, index) => {
-      const isStyled = row.includes('\x1b[');
-      const plain = isStyled ? stripAnsi(row) : row;
-      const pad = Math.max(0, innerW - visibleWidth(plain));
-      const lead =
-        index === 0
-          ? (this.pendingConfirm ? C.yellow : C.accent) + marker + C.reset
-          : '  ';
-      const body = isStyled ? row : C.text + row + C.reset;
-      return (
-        border +
-        '│' +
-        C.reset +
-        ' ' +
-        lead +
-        body +
-        ' '.repeat(pad) +
-        ' ' +
-        border +
-        '│' +
-        C.reset
-      );
-    });
-
-    const hint = truncatePlain(this._boxHint(), Math.max(4, boxW - 8));
-    const hintFill = Math.max(0, boxW - visibleWidth(hint) - 5);
-    const bottom =
-      border +
-      '╰─' +
-      C.grayDim +
-      ' ' +
-      hint +
-      ' ' +
-      border +
-      '─'.repeat(hintFill) +
-      '╯' +
-      C.reset;
-
-    return [top, ...content, bottom];
+    if (!typed) {
+      const hint = this.pendingSecret
+        ? ''
+        : this.busy
+          ? 'Type a follow-up; it is sent at the next step'
+          : this.mode === 'computer' ? 'Say what to do on this computer, for example: open Firefox'
+          : this.headerMode ? 'Describe a task, or ask about this project' : 'Reply, or start a new task';
+      rows[0] = marker + C.grayDim + truncatePlain(hint, layout.width) + C.reset;
+    }
+    if (layout.rows.length > layout.visibleRows) {
+      rows[0] = rows[0].replace(/^/, '');
+    }
+    const extra = layout.rows.length > layout.visibleRows ? `${layout.rows.length} lines` : '';
+    const box = this._frameBox(cols, this._boxTitle() ? C.yellow + this._boxTitle() : '', rows, this._boxHint() || extra, tone);
+    if (!this._moving() || this.pendingSecret) return box;
+    const { boxW } = this._boxGeometry(cols);
+    if (this.busy) {
+      return motion.orbit(box, 0, boxW, (Date.now() - this.busySince) / 28, this.mode === 'computer' ? C.red : this.mode === 'plan' ? C.blue : C.accentBright);
+    }
+    const age = Date.now() - this._busyEndedAt;
+    if (age > 800) return box;
+    const color = motion.flash(tone, age, 800, 0.55);
+    return this._frameBox(cols, this._boxTitle() ? C.yellow + this._boxTitle() : '', rows, this._boxHint() || extra, color);
   }
 
-  _paintArt(lines, maxWidth) {
-    if (!lines || !lines.length) return [];
-    const palette = [C.accentBright, C.accent, C.accentDeep, C.accentDark, C.accentDeep, C.accent];
-    const colorStops = [
-      colorToRgb(C.accentBright, [255, 175, 95]),
-      colorToRgb(C.accent, [255, 175, 95]),
-      colorToRgb(C.accentDeep, [255, 175, 95])
-    ];
-    const glowColor = colorToRgb(C.accentBright, [255, 175, 95]);
-    const glowRadius = Math.max(3, maxWidth * 0.07);
-    const glowCenter =
-      -3 * glowRadius +
-      (this._logoAnimTick / 31) * (maxWidth + 6 * glowRadius);
-    return lines.map((line, row) => {
-      if (!this._trueColor) {
-        let out = '';
-        let position = 0;
-        const baseColor = palette[row % palette.length];
-        for (const ch of line) {
-          const distance = Math.abs(position - glowCenter);
-          const glow = 0.42 * Math.exp(-0.5 * (distance / glowRadius) ** 2);
-          const color = glow > 0.24
-            ? C.accentBright
-            : glow > 0.07
-              ? C.accent
-              : baseColor;
-          out += color + ch;
-          position += charWidth(ch);
-        }
-        return out + C.reset + ' '.repeat(Math.max(0, maxWidth - visibleWidth(line)));
-      }
+  /** Colour of one logo cell: a gradient, with a soft light passing over it. */
+  _logoColor(x, y, width, height, cell) {
+    const glowRadius = Math.max(3, width * 0.07);
+    const center = -3 * glowRadius + (Math.min(31, this._logoAnimTick) / 31) * (width + 6 * glowRadius);
+    const glow = 0.42 * Math.exp(-0.5 * ((x - center) / glowRadius) ** 2);
+    if (!this._trueColor) {
+      const palette = [C.accentBright, C.accent, C.accentDeep, C.accentDark, C.accentDeep, C.accent];
+      if (cell && !cell.settled) return cell.alpha < 0.45 ? C.grayDim : palette[y % palette.length];
+      if (cell && cell.glow > 0.4) return C.accentBright;
+      return glow > 0.24 ? C.accentBright : glow > 0.07 ? C.accent : palette[y % palette.length];
+    }
+    const stops = [C.accentBright, C.accent, C.accentDeep].map((color) => colorToRgb(color, [255, 175, 95]));
+    const scaled = Math.min(1, (x / Math.max(1, width)) * 0.72 + (y / Math.max(1, height)) * 0.28) * (stops.length - 1);
+    const stop = Math.min(stops.length - 2, Math.floor(scaled));
+    const ground = cell ? colorToRgb(C.bgDark.replace('[48;', '[38;'), [28, 28, 28]) : null;
+    const light = ground && ground[0] > 128;
+    const rgb = stops[stop].map((channel, index) => {
+      const base = channel + (stops[stop + 1][index] - channel) * (scaled - stop);
+      const lit = base + (stops[0][index] - base) * (glow > 0.01 ? glow : 0);
+      if (!cell) return Math.round(lit);
+      // Fade in from the background, and flash softly on landing. Steps of four
+      // keep neighbours equal, so less has to be sent to the terminal.
+      const flash = lit + ((light ? 60 : 255) - lit) * cell.glow * 0.55;
+      return Math.round((ground[index] + (flash - ground[index]) * cell.alpha) / 4) * 4;
+    }).map((channel) => Math.min(255, channel));
+    return '\x1b[38;2;' + rgb.join(';') + 'm';
+  }
 
+  _paintArt(lines, maxWidth, cols) {
+    const height = lines.length;
+    const phase = this._logoClock == null ? null : phaseAt(this._logoClock);
+    if (!phase || phase.kind === 'hold') {
+      return lines.map((line, y) => centerLine(Array.from(line).map((char, x) =>
+        this._logoColor(x, y, maxWidth, height) + char).join('') + C.reset +
+        ' '.repeat(Math.max(0, maxWidth - visibleWidth(line))), cols));
+    }
+    const offset = Math.max(0, Math.floor((cols - maxWidth) / 2));
+    return logoFrame(lines, cols, offset, phase).map((row) => {
       let out = '';
-      let position = 0;
-      for (const ch of line) {
-        const t = Math.min(
-          1,
-          (position / Math.max(1, maxWidth)) * 0.72 +
-            (row / Math.max(1, lines.length)) * 0.28
-        );
-        const scaled = t * (colorStops.length - 1);
-        const stop = Math.min(colorStops.length - 2, Math.floor(scaled));
-        const blend = scaled - stop;
-        const rgb = colorStops[stop].map((channel, index) =>
-          Math.round(channel + (colorStops[stop + 1][index] - channel) * blend)
-        );
-        const distance = Math.abs(position - glowCenter);
-        const glow = 0.42 * Math.exp(-0.5 * (distance / glowRadius) ** 2);
-        if (glow > 0.01) {
-          for (let index = 0; index < rgb.length; index += 1) {
-            rgb[index] = Math.round(rgb[index] + (glowColor[index] - rgb[index]) * glow);
-          }
+      let color = '';
+      for (const cell of row) {
+        if (!cell) {
+          out += ' ';
+          continue;
         }
-        const color = '\x1b[38;2;' + rgb.join(';') + 'm';
-        out += color + ch;
-        position += charWidth(ch);
+        const next = this._logoColor(cell.x, cell.y, maxWidth, height, cell);
+        if (next !== color) out += next;
+        color = next;
+        out += cell.char;
       }
-      out += C.reset;
-      return out + ' '.repeat(Math.max(0, maxWidth - visibleWidth(line)));
+      return out + C.reset;
     });
   }
 
   _topBar(cols) {
-    const tagline = cols >= 64 ? '  local coding agent' : '';
-    const leftPlain = S.logo + ' fynext' + tagline;
-    const modeLabel = this.mode === 'plan' ? 'PLAN' : 'BUILD';
-    let rightPlain = this.model + '  ' + S.sep + '  ' + modeLabel + '  ' + S.sep + '  ' + this.status;
+    const project = path.basename(this.cwd) || this.cwd;
+    const branch = this.branch ? `  (${this.branch})` : '';
+    const modeLabel = this.mode.toUpperCase();
+    const modeColor = this._trueColor && getTheme() !== 'light'
+      ? `\x1b[38;2;${this._modeColor[0]};${this._modeColor[1]};${this._modeColor[2]}m`
+      : this.mode === 'computer' ? C.red : this.mode === 'plan' ? C.blue : C.green;
+    const model = this.provider && this.provider !== 'ollama' ? `${this.provider}/${this.model}` : this.model;
+    let left = `${S.logo} fynext`;
+    let middle = `  ${project}${branch}`;
+    let right = `${model}  ${modeLabel}`;
     let showModel = true;
-    if (visibleWidth(leftPlain) + visibleWidth(rightPlain) + 6 > cols) {
+    if (visibleWidth(left + middle + right) + 5 > cols) middle = `  ${project}`;
+    if (visibleWidth(left + middle + right) + 5 > cols) middle = '';
+    if (visibleWidth(left + middle + right) + 5 > cols) {
       showModel = false;
-      rightPlain = modeLabel + '  ' + S.sep + '  ' + this.status;
+      right = modeLabel;
     }
-    if (visibleWidth(leftPlain) + visibleWidth(rightPlain) + 4 > cols) rightPlain = '';
-    const gap = Math.max(1, cols - 2 - visibleWidth(leftPlain) - visibleWidth(rightPlain));
-    const modeColor =
-      this._trueColor
-        ? `\x1b[38;2;${this._modeColor[0]};${this._modeColor[1]};${this._modeColor[2]}m`
-        : this.mode === 'plan' ? C.blue : C.green;
-    const left =
-      modeColor +
-      S.logo +
-      ' ' +
-      C.accentBright +
-      C.bold +
-      'fynext' +
-      C.reset +
-      C.grayDim +
-      tagline +
-      C.reset;
-    const right = rightPlain
-      ? (showModel
-          ? C.gray + this.model + C.grayDim + '  ' + S.sep + '  '
-          : '') +
-        modeColor +
-        C.bold +
-        modeLabel +
-        C.reset +
-        C.grayDim +
-        '  ' +
-        S.sep +
-        '  ' +
-        C.gray +
-        this.status +
-        C.reset
-      : '';
-    return ' ' + left + ' '.repeat(gap) + right + ' ';
+    const gap = Math.max(1, cols - 2 - visibleWidth(left + middle + right));
+    const logoColor = this.busy && this._moving() ? motion.breathe(this.mode === 'computer' ? C.red : this.mode === 'plan' ? C.blue : C.green, C.accentBright, Date.now() - this.busySince) : modeColor;
+    return ' ' + logoColor + S.logo + ' ' + C.accentBright + C.bold + 'fynext' + C.reset + C.gray + middle + C.reset +
+      ' '.repeat(gap) + (showModel ? C.gray + model + '  ' : '') + modeColor + C.bold + modeLabel + C.reset + ' ';
   }
 
   _rule(cols, char) {
@@ -1460,277 +1557,168 @@ class Screen {
   }
 
   _welcomeLines(cols, maxRows) {
-    const wide = cols >= ART_WIDE_WIDTH + 38 && maxRows >= 16;
-    const compact = !wide && cols >= ART_COMPACT_WIDTH + 30 && maxRows >= 11;
+    const info = this.welcome || {};
+    const wide = cols >= ART_WIDE_WIDTH + 6 && maxRows >= 21;
+    const compact = !wide && cols >= ART_COMPACT_WIDTH + 6 && maxRows >= 11;
     const art = wide ? ART_WIDE : compact ? ART_COMPACT : null;
-    const artW = wide ? ART_WIDE_WIDTH : compact ? ART_COMPACT_WIDTH : 0;
-
+    const artWidth = wide ? ART_WIDE_WIDTH : ART_COMPACT_WIDTH;
     const block = [];
-    if (art && cols >= artW + 10) {
-      for (const line of this._paintArt(art, artW)) block.push(centerLine(line, cols));
-      block.push('');
-      block.push(centerLine(C.grayDim + 'Made By:FirexyTeam' + C.reset, cols));
-    } else if (art) {
-      for (const line of this._paintArt(art, artW)) block.push(centerLine(line, cols));
-      block.push('');
-      block.push(centerLine(C.grayDim + 'Made By:FirexyTeam' + C.reset, cols));
+    if (art) {
+      block.push(...this._paintArt(art, artWidth, cols));
     } else {
       block.push(centerLine(C.accentBright + C.bold + 'fynext' + C.reset, cols));
-      block.push('');
-      block.push(centerLine(C.grayDim + 'Made By:FirexyTeam' + C.reset, cols));
+    }
+    block.push('');
+    block.push(centerLine(C.grayDim + 'Made By:FirexyTeam' + (info.version ? `  ${S.sep}  v${info.version}` : '') + C.reset, cols));
+
+    const width = Math.min(cols - 2, 78);
+    const indent = ' '.repeat(Math.max(0, Math.floor((cols - width) / 2)));
+    const field = (label, value) => indent + C.grayDim + label.padEnd(9) + C.text + truncatePlain(value, width - 9) + C.reset;
+    const details = [];
+    const engine = this.provider ? `${this.model}  (${this.provider})` : this.model;
+    details.push(field('model', engine));
+    details.push(field('folder', this._displayHome(this.cwd) + (this.branch ? `  (${this.branch})` : '')));
+    if (info.instructions) details.push(field('rules', info.instructions));
+    if (info.recent) details.push(field('last', `${info.recent}  —  /resume`));
+    const warnings = [];
+    for (const warning of info.warnings || []) {
+      wrapText(warning, width - 2).forEach((line, index) => {
+        warnings.push(indent + C.yellow + (index === 0 ? '! ' : '  ') + line + C.reset);
+      });
+    }
+    const tips = (info.tips || []).map((tip) => {
+      const [command, text] = tip;
+      return indent + C.accentBright + command.padEnd(24) + C.grayDim + truncatePlain(text, Math.max(0, width - 24)) + C.reset;
+    });
+    const logoRows = block.length - 2;
+    if (maxRows >= block.length + details.length + 1) block.push('', ...details);
+    if (warnings.length) block.push('', ...warnings);
+    if (tips.length && maxRows >= block.length + tips.length + 1) block.push('', ...tips);
+    if (block.length > maxRows && warnings.length) return warnings.slice(0, maxRows);
+    // On the first run the text below comes up while the logo is forming.
+    if (art && this._moving() && this._logoClock != null && this._logoClock < TIMING.in) {
+      const time = this._logoClock / TIMING.in;
+      for (let i = logoRows; i < block.length; i += 1) block[i] = motion.fade(block[i], motion.ease((time - 0.15 - (i - logoRows) * 0.03) / 0.35));
     }
     return block.slice(0, Math.max(1, maxRows));
   }
 
-  _composeHeader(cols, rows) {
-    const lines = new Array(rows).fill('');
-    lines[0] = this._topBar(cols);
-    lines[1] = this._rule(cols);
-    const { boxX, innerW } = this._boxGeometry(cols);
-    const layout = layoutInput(this.input, this.cursor, innerW);
-    const boxLines = this.pendingConfirm && this.pendingConfirm.centered
-      ? []
-      : this._boxLines(layout, cols);
-    const suggestions = this.pendingConfirm && this.pendingConfirm.centered
-      ? []
-      : this._suggestionLines(cols);
-    const boxTop = rows - 1 - boxLines.length - suggestions.length;
-    for (let i = 0; i < suggestions.length && boxTop + i < rows - 1; i += 1) {
-      lines[boxTop + i] = ' '.repeat(boxX) + suggestions[i];
-    }
-    for (let i = 0; i < boxLines.length && boxTop + i < rows - 1; i += 1) {
-      lines[boxTop + suggestions.length + i] = ' '.repeat(boxX) + boxLines[i];
-    }
-
-    const avail = Math.max(0, boxTop - 3);
-    if (avail > 0) {
-      const welcome = this._welcomeLines(Math.max(20, cols - 4), avail);
-      let start = 2 + Math.max(0, Math.floor((avail - welcome.length) / 2));
-      if (start + welcome.length > boxTop) start = boxTop - welcome.length;
-      for (let i = 0; i < welcome.length && start + i < boxTop; i += 1) {
-        lines[start + i] = '  ' + welcome[i];
-      }
-    }
-    lines[rows - 1] = this._statusLine(cols);
-
-    let cursor = null;
-    if (
-      !(this.pendingConfirm && this.pendingConfirm.centered) &&
-      (!this.busy || this.pendingConfirm) &&
-      !this.pendingSelection
-    ) {
-      const row = boxTop + suggestions.length + 2 + (layout.cursorRow - layout.scroll);
-      const col = boxX + 5 + layout.cursorCol;
-      cursor = {
-        row: Math.max(1, Math.min(rows - 1, row)),
-        col: Math.max(1, Math.min(cols, col))
-      };
-    }
-    return { lines, cursor };
-  }
-
-  _composeChat(cols, rows) {
-    const lines = new Array(rows).fill('');
-    lines[0] = this._topBar(cols);
-    lines[1] = this._rule(cols);
-    const { boxX, innerW } = this._boxGeometry(cols);
-    const layout = layoutInput(this.input, this.cursor, innerW);
-    const boxLines = this.pendingConfirm && this.pendingConfirm.centered
-      ? []
-      : this._boxLines(layout, cols);
-    const suggestions = this.pendingConfirm && this.pendingConfirm.centered
-      ? []
-      : this._suggestionLines(cols);
-    const boxTop = rows - 1 - boxLines.length - suggestions.length;
-    const chatTop = rows >= 9 ? 3 : 2;
-    const chatH = Math.max(0, boxTop - chatTop);
-    const contentCols = Math.max(10, cols - 4);
-
-    if (chatH > 0) {
-      const all = this._chatLines(contentCols);
-      const end =
-        this.scrollAnchor == null ? all.length : Math.min(all.length, Math.max(0, this.scrollAnchor));
-      const slice = all.slice(Math.max(0, end - chatH), end);
-      for (let i = 0; i < chatH; i += 1) lines[chatTop + i] = '  ' + (slice[i] || '');
-    }
-
-    for (let i = 0; i < suggestions.length && boxTop + i < rows - 1; i += 1) {
-      lines[boxTop + i] = ' '.repeat(boxX) + suggestions[i];
-    }
-    for (let i = 0; i < boxLines.length && boxTop + i < rows - 1; i += 1) {
-      lines[boxTop + suggestions.length + i] = ' '.repeat(boxX) + boxLines[i];
-    }
-    lines[rows - 1] = this._statusLine(cols);
-
-    let cursor = null;
-    if (
-      !(this.pendingConfirm && this.pendingConfirm.centered) &&
-      (!this.busy || this.pendingConfirm) &&
-      !this.pendingSelection
-    ) {
-      const row = boxTop + suggestions.length + 2 + (layout.cursorRow - layout.scroll);
-      const col = boxX + 5 + layout.cursorCol;
-      cursor = {
-        row: Math.max(1, Math.min(rows - 1, row)),
-        col: Math.max(1, Math.min(cols, col))
-      };
-    }
-    return { lines, cursor };
-  }
-
   _statusLine(cols) {
-    const sep = '  ' + S.sep + '  ';
-    let rightPlain;
-    if (this.notice) rightPlain = this.notice;
-    else if (this.busy) rightPlain = 'Ctrl+C stop';
-    else rightPlain = 'Enter send  ' + S.sep + '  Alt+Enter newline  ' + S.sep + '  /help';
-    if (this.scrollAnchor != null) {
-      rightPlain = S.up + ' history' + (rightPlain ? sep + rightPlain : '');
+    const permission = {
+      computer: [C.red, '● uses your computer, only on your command'],
+      ask: [C.gray, 'ask before changes'],
+      edits: [C.yellow, '» auto-accept edits'],
+      auto: [C.red, '»» auto-approve']
+    }[this.mode === 'build' ? this.permissionMode : this.mode] || [C.blue, 'read-only plan'];
+    const left = permission[1] + (cols >= 90 && this.mode !== 'plan' ? this.mode === 'computer' ? ' (tab to leave)' : ' (shift+tab)' : '');
+    const parts = [];
+    if (this.scrollAnchor != null) parts.push([C.yellow, '↓ End to jump to latest']);
+    if (this.notice) parts.push([C.yellow, this.notice]);
+    else if (this.input.length === 0 && cols >= 72 && !this.busy) parts.push([C.grayDim, '/ commands  @ files  ! shell  ? help']);
+    if (this.jobs) parts.push([C.cyan, `${this.jobs} running (/jobs)`]);
+    if (this.voice) {
+      const bars = '▁▂▃▄▅▆▇';
+      const meter = [0.55, 1, 0.7].map((share) => bars[Math.min(6, Math.round(this.voiceLevel * share * 6))]).join('');
+      const label = { starting: '○ microphone…', listening: `● listening ${meter}`, hearing: `● hearing you ${meter}`, writing: '● writing it down…' }[this.voice];
+      if (label) parts.push([this.voice === 'starting' ? C.gray : C.red, label]);
     }
-    if (cols < 58 && !this.notice) {
-      rightPlain = this.busy ? 'Ctrl+C stop' : '';
-    }
-    if (cols < 36) rightPlain = this.notice || '';
-
-    let leftPlain = S.dot + ' fynext';
-    if (this.usage) leftPlain += sep + this.usage;
-    else leftPlain += sep + this.model;
-    const cwdPart = sep + this.cwd;
-    if (visibleWidth(leftPlain + cwdPart) + visibleWidth(rightPlain) + 4 <= cols) {
-      leftPlain += cwdPart;
-    }
-
-    const rightMax = Math.max(0, Math.floor(cols / 2));
-    rightPlain = truncatePlain(rightPlain, rightMax);
-    const leftMax = Math.max(0, cols - 2 - visibleWidth(rightPlain) - 1);
-    leftPlain = truncatePlain(leftPlain, leftMax);
-    let gap = cols - 2 - visibleWidth(leftPlain) - visibleWidth(rightPlain);
-    if (gap < 0) gap = 0;
-
-    let leftStyled = '';
-    if (leftPlain) {
-      if (leftPlain.startsWith(S.dot)) {
-        leftStyled = C.accent + S.dot + C.gray + leftPlain.slice(S.dot.length);
-      } else {
-        leftStyled = C.gray + leftPlain;
+    if (this.computer && this.mode !== 'computer') parts.push([C.gray, 'computer mode paused (tab)']);
+    if (this.spent) parts.push([this.spent.warn ? C.yellow : C.gray, this.spent.text]);
+    if (this.context && this.context.limit && cols >= 60) {
+      const target = Math.max(0, Math.min(1, this.context.used / this.context.limit));
+      const shown = this._shown;
+      if (!this._moving() || shown.context == null || Math.abs(target - shown.context) < 0.004) shown.context = target;
+      else {
+        shown.context += (target - shown.context) * 0.2;
+        this._animate(120);
       }
+      const ratio = shown.context;
+      const filled = Math.round(ratio * 8);
+      const tone = ratio > 0.85 ? C.red : ratio > 0.6 ? C.yellow : C.green;
+      parts.push([C.gray, `${tone}${'━'.repeat(filled)}${C.border}${'━'.repeat(8 - filled)} ${C.gray}${Math.round(ratio * 100)}% context`]);
     }
-    const rightStyled = rightPlain ? (this.notice ? C.yellow : C.grayDim) + rightPlain : '';
-    return C.bg + ' ' + leftStyled + ' '.repeat(gap) + rightStyled + ' ' + C.reset;
+    let right = '';
+    let used = 0;
+    const room = cols - visibleWidth(left) - 6;
+    for (const [color, text] of parts.reverse()) {
+      const width = visibleWidth(text) + (right ? 3 : 0);
+      if (used + width > room) continue;
+      right = color + text + (right ? '   ' + right : '');
+      used += width;
+    }
+    if (!right && this.notice) right = C.yellow + truncatePlain(this.notice, Math.max(0, room));
+    const gap = Math.max(1, cols - 2 - visibleWidth(left) - visibleWidth(right));
+    return ' ' + permission[0] + truncatePlain(left, cols - 2) + C.reset + ' '.repeat(gap) + right + C.reset;
   }
 
   _chatLines(cols) {
     const width = Math.max(10, cols);
     const lines = [];
     this._codeBlockClickTargets = new Map();
-    let first = true;
-    let prevKind = null;
-    const push = (line) => lines.push(line);
-    const pushMessageBody = (text, style, item) => {
-      const body = this._messageBody(text, width, style, item, (blockIndex, bodyIndex) => {
-        this._codeBlockClickTargets.set(lines.length + bodyIndex, { item, blockIndex });
-      });
-      for (const line of body) push(line);
-    };
+    this._clickTargets = new Map();
     const blank = () => {
       if (lines.length && lines[lines.length - 1] !== '') lines.push('');
     };
-
+    const body = (item, style) => {
+      const cached = this._cachedBody(item, width, style);
+      const first = lines.length;
+      for (const [index, blockIndex] of cached.targets) this._codeBlockClickTargets.set(first + index, { item, blockIndex });
+      for (const line of cached.lines) lines.push(line);
+      return first;
+    };
+    let previous = null;
     for (const item of this.items) {
+      const firstLine = lines.length;
       if (item.kind === 'user') {
-        if (!first) blank();
-        push(C.accent + C.bold + S.prompt + ' ' + C.white + 'you' + C.reset);
-        pushMessageBody(item.text, C.text);
-        first = false;
-      } else if (item.kind === 'assistant') {
-        if (!item.text && !item.thinking) continue;
-        if (!first) blank();
-        let head = C.accent + S.dot + ' ' + C.accentBright + C.bold + 'fynext' + C.reset;
-        if (item.thinking) {
-          head +=
-            C.grayDim +
-            '  ' +
-            S.sep +
-            sweepText(item.progress || 'thinking', this.thinkingSweepTick, !process.env.NO_COLOR) +
-            '.'.repeat(1 + (this.thinkingTick % 3)) +
-            C.reset;
+        blank();
+        const first = body(item, C.white);
+        for (let i = first; i < lines.length; i += 1) {
+          const text = (i === first ? C.accent + C.bold + S.prompt + C.reset + ' ' : '  ') + lines[i].slice(2);
+          const pad = ' '.repeat(Math.max(0, width - visibleWidth(text)));
+          lines[i] = C.bgPanel + text.replace(/\x1b\[0m/g, C.reset + C.bgPanel + C.white) + C.bgPanel + pad + C.reset;
         }
-        push(head);
+        blank();
+      } else if (item.kind === 'assistant') {
+        if (item.thinking && !item.text && !this.thinkingExpanded) continue;
+        if (!item.text && !item.thinking) continue;
+        blank();
         if (item.thinking && this.thinkingExpanded) {
-          let requestIndex = this.items.length - 1;
-          while (requestIndex >= 0 && this.items[requestIndex].kind !== 'user') requestIndex -= 1;
-          const request = requestIndex >= 0 ? this.items[requestIndex].text : '';
-          const tools = requestIndex >= 0
-            ? this.items.slice(requestIndex + 1).filter((entry) => entry.kind === 'tool')
-            : [];
-          const detailLines = request
-            ? wrapText('Request: ' + request, Math.max(8, width - 4))
-            : ['Evaluating request.'];
-          if (tools.length) {
-            detailLines.push('Steps:');
-            for (const tool of tools) {
-              const status = tool.status === 'running'
-                ? 'running'
-                : tool.status === 'ok' ? 'completed' : 'error';
-              const result = tool.summary ? ` — ${tool.summary}` : '';
-              detailLines.push(...wrapText(`- ${tool.action || tool.name}: ${status}${result}`, Math.max(8, width - 4)));
-            }
-          } else {
-            detailLines.push('Reviewing relevant context and determining next steps.');
-          }
-          for (const line of detailLines) {
-            push('    ' + C.grayDim + line + C.reset);
-          }
+          for (const line of this._thinkingDetails(width)) lines.push('  ' + C.grayDim + line + C.reset);
         }
         if (item.text) {
-          pushMessageBody(item.text, C.text, item);
+          const first = body(item, C.text);
+          lines[first] = C.accent + S.dot + C.reset + ' ' + lines[first].slice(2);
         }
-        first = false;
       } else if (item.kind === 'tool') {
-        if (prevKind !== 'tool' && !first) blank();
-        const action = item.action || item.name;
-        const label = item.status === 'running'
-          ? sweepText(action, this.thinkingSweepTick, !process.env.NO_COLOR)
-          : C.accent + action + C.reset;
-        push('  ' + C.grayDim + S.branch + ' ' + label);
-        if (item.status === 'running') {
-          push(
-            '    ' +
-              C.grayDim +
-              'running' +
-              '.'.repeat(1 + (this.thinkingTick % 3)) +
-              C.reset
-          );
-        } else if (item.status === 'ok') {
-          push('    ' + C.green + S.check + C.reset + ' ' + C.grayDim + item.summary + C.reset);
-        } else {
-          push('    ' + C.red + S.cross + C.reset + ' ' + C.redDeep + item.summary + C.reset);
-        }
-        first = false;
+        const compact = previous && previous.kind === 'tool' && !this._toolHasBody(previous) && !this._toolHasBody(item);
+        if (!compact) blank();
+        this._pushTool(lines, item, width);
       } else if (item.kind === 'note') {
-        if (!first) blank();
-        const body = wrapText(sanitize(item.text), Math.max(8, width - 2));
-        for (const line of body) push('  ' + C.gray + line + C.reset);
-        first = false;
+        if (!previous || previous.kind !== 'note') blank();
+        for (const line of wrapText(sanitize(item.text), Math.max(8, width - 2))) lines.push('  ' + C.gray + line + C.reset);
       } else if (item.kind === 'error') {
-        if (!first) blank();
-        const body = wrapText(sanitize(item.text), Math.max(8, width - 2));
-        body.forEach((line, index) => {
-          push('  ' + C.red + (index === 0 ? S.cross + ' ' : '  ') + line + C.reset);
+        blank();
+        wrapText(sanitize(item.text), Math.max(8, width - 2)).forEach((line, index) => {
+          lines.push(C.red + (index === 0 ? S.cross + ' ' : '  ') + line + C.reset);
         });
-        first = false;
       }
-      prevKind = item.kind;
+      previous = item;
+      if (lines.length > firstLine) {
+        const alpha = this._appearance(item);
+        if (alpha < 1) for (let i = firstLine; i < lines.length; i += 1) lines[i] = motion.fade(lines[i], alpha);
+        else if (this.busy && item.kind === 'assistant' && item === this.items[this.items.length - 1] && !item.thinking && this._moving()) {
+          lines[lines.length - 1] = motion.softEnd(lines[lines.length - 1]);
+        }
+      }
     }
+    this._quietItems = false;
 
     if (lines.length > MAX_CHAT_LINES) {
       const removed = lines.length - MAX_CHAT_LINES;
       lines.splice(0, removed);
-      this._codeBlockClickTargets = new Map(
-        Array.from(this._codeBlockClickTargets.entries())
-          .filter(([lineIndex]) => lineIndex >= removed)
-          .map(([lineIndex, target]) => [lineIndex - removed, target])
-      );
+      const shift = (map) => new Map([...map].filter(([index]) => index >= removed).map(([index, target]) => [index - removed, target]));
+      this._codeBlockClickTargets = shift(this._codeBlockClickTargets);
+      this._clickTargets = shift(this._clickTargets);
     }
     return lines;
   }
@@ -1745,7 +1733,7 @@ class Screen {
     let codeBlockIndex = 0;
     const inlineCodeReferences = new Map();
     const inlineCodeBlocks = new Set();
-    if (assistantItem) {
+    if (assistantItem && this.codeView !== 'auto') {
       let insideFence = false;
       for (let lineIndex = 0; lineIndex < sourceLines.length; lineIndex += 1) {
         const fence = /^```(.*)$/.exec(sourceLines[lineIndex].trim());
@@ -1786,22 +1774,22 @@ class Screen {
         codeBlockIndex += 1;
         const code = sourceLines.slice(index + 1, hasClose ? close : sourceLines.length);
         const fileName = this._codeBlockFileName(sourceLines, index, fence[1]);
-        const expanded = assistantItem.expandedCodeBlocks instanceof Set &&
-          assistantItem.expandedCodeBlocks.has(blockIndex);
+        const expanded = this._isCodeExpanded(assistantItem, blockIndex, code.length);
         const marker = expanded ? '▼' : '▶';
+        const language = languageFor(fence[1].trim().split(/\s+/)[0]) || languageFor(fileName);
         if (!inlineCodeBlocks.has(blockIndex)) {
-          const label = `${marker} ${fileName}`;
+          const lines = expanded ? '' : `  ${code.length} line${code.length === 1 ? '' : 's'}`;
           if (onCodeBlock) onCodeBlock(blockIndex, out.length);
           const showCopyHint = width >= COPY_HINT_WIDTH + 12;
-          const labelWidth = showCopyHint ? width - COPY_HINT_WIDTH : width;
-          const labelText = truncateVisible(label, Math.max(8, labelWidth));
-          out.push('  ' + C.bgPanel + C.accentBright + C.bold + labelText +
-            (showCopyHint ? C.grayDim + COPY_HINT : '') + C.reset);
+          const labelText = truncatePlain(`${marker} ${fileName}`, Math.max(8, showCopyHint ? width - COPY_HINT_WIDTH - lines.length : width));
+          out.push('  ' + C.bgPanel + C.accentBright + C.bold + labelText + C.reset + C.bgPanel + C.grayDim + lines +
+            (showCopyHint ? COPY_HINT : '') + C.reset);
         }
         if (expanded) {
           for (const codeLine of code) {
-            const wrapped = wrapText(codeLine || ' ', width);
-            for (const line of wrapped) out.push('  ' + C.blue + line + C.reset);
+            for (const line of hardWrap(highlightLine(codeLine, language), Math.max(8, width - 2))) {
+              out.push('  ' + C.border + '│ ' + C.text + line + C.reset);
+            }
           }
         }
         index = hasClose ? close : sourceLines.length;
@@ -1909,18 +1897,42 @@ class Screen {
     return commonFileNames[language] || (language ? `generated.${language}` : 'generated.txt');
   }
 
+  /** Movement needs full colour; without it everything appears at once. */
+  _moving() {
+    return this.started && this.animations && this._trueColor && !process.env.NO_COLOR;
+  }
+
+  /** Keep drawing for a moment, then rest again. */
+  _animate(duration) {
+    if (!this._moving()) return;
+    this._motionUntil = Math.max(this._motionUntil, Date.now() + duration);
+    this._syncTimer();
+  }
+
   _syncTimer() {
-    const need = this.items.some(
+    const need = this.busy || Date.now() < this._motionUntil || this.items.some(
       (item) =>
         (item.kind === 'assistant' && item.thinking) ||
         (item.kind === 'tool' && item.status === 'running')
     );
     if (need && !this._animTimer && this.started) {
+      const interval = this._moving() ? 40 : 80;
+      const step = interval / 80;
+      let slow = false;
       this._animTimer = setInterval(() => {
-        this.thinkingSweepTick += 1;
-        if (this.thinkingSweepTick % 20 === 0) this.thinkingTick += 1;
-        this.render();
-      }, 16);
+        const before = Math.floor(this.spinnerTick / 4);
+        this.spinnerTick += step;
+        this.thinkingSweepTick += 5 * step;
+        if (Math.floor(this.spinnerTick / 4) !== before) this.thinkingTick += 1;
+        // A very long conversation on a slow computer gets half the frames.
+        slow = !slow && this._renderCost > 14;
+        if (!slow) {
+          const started = Date.now();
+          this.render();
+          this._renderCost = Date.now() - started;
+        }
+        if (!this.busy && Date.now() >= this._motionUntil) this._syncTimer();
+      }, interval);
     } else if (!need && this._animTimer) {
       clearInterval(this._animTimer);
       this._animTimer = null;
@@ -1948,7 +1960,10 @@ class Screen {
   _moveVertical(delta) {
     const layout = this._layout();
     const targetRowIndex = layout.cursorRow + delta;
-    if (targetRowIndex < 0 || targetRowIndex >= layout.rows.length) return;
+    if (targetRowIndex < 0 || targetRowIndex >= layout.rows.length) {
+      this._history(delta);
+      return;
+    }
     this.cursor = this._indexAt(layout.rows[targetRowIndex], layout.cursorCol);
     this.scheduleRender();
   }
@@ -1978,19 +1993,33 @@ class Screen {
       this.scheduleRender();
       return;
     }
-    if (this.busy && !this.pendingConfirm) return;
-    const chars = Array.from(sanitizeInput(text));
+    if (this.pendingSelection) {
+      this.pendingSelection.query += sanitizeInput(text).replace(/\s+/g, ' ');
+      this.pendingSelection.selected = 0;
+      this.scheduleRender();
+      return;
+    }
+    if (this.pendingConfirm && !this.pendingConfirm.typing) return;
+    const value = sanitizeInput(text);
+    const chars = Array.from(this.pendingConfirm ? value.replace(/\s+/g, ' ') : value);
     if (!chars.length) return;
     this.input = this.input.slice(0, this.cursor).concat(chars, this.input.slice(this.cursor));
     this.cursor += chars.length;
     this.slashSelection = 0;
+    this.mentionSelection = 0;
     this.scheduleRender();
   }
 
   _backspace() {
     if (this.cursor <= 0) return;
-    this.input.splice(this.cursor - 1, 1);
-    this.cursor -= 1;
+    let count = 1;
+    if (this.input[this.cursor - 1] === ']') {
+      const before = this.input.slice(0, this.cursor).join('');
+      const label = [...this.pastes.keys()].find((entry) => before.endsWith(entry));
+      if (label) count = Array.from(label).length;
+    }
+    this.input.splice(this.cursor - count, count);
+    this.cursor -= count;
     this.slashSelection = 0;
     this.scheduleRender();
   }
@@ -2020,106 +2049,73 @@ class Screen {
 
   _history(dir) {
     if (!this.history.length) return;
-    if (this.histIndex >= this.history.length && dir < 0) this.draft = this.input.slice();
+    if (this.histIndex >= this.history.length && dir < 0) {
+      this.draft = this.input.slice();
+      this.draftPastes = this.pastes;
+    }
     let index = this.histIndex + dir;
     if (index < 0) index = 0;
     if (index > this.history.length) index = this.history.length;
     this.histIndex = index;
     if (index === this.history.length) {
       this.input = this.draft ? this.draft.slice() : [];
+      this.pastes = this.draftPastes || new Map();
+      this.cursor = this.input.length;
     } else {
-      this.input = Array.from(this.history[index]);
+      this.recall(this.history[index]);
     }
-    this.cursor = this.input.length;
     this.scheduleRender();
   }
 
-  _scrollChat(direction) {
+  _scrollChat(direction, amount) {
     if (this.headerMode) return;
     const { cols, rows } = this.dimensions();
-    const layout = this._layout();
-    const showBox = this._showBox();
-    const suggestionsH = this._suggestionLines(cols).length;
-    const boxH = showBox ? layout.visibleRows + 2 + suggestionsH : 0;
-    const chatH = Math.max(1, rows - 1 - boxH);
-    const total = this._chatLines(cols).length;
-    if (total <= chatH) {
+    const { chatHeight, contentCols } = this._chatGeometry(cols, rows);
+    const total = this._chatLines(contentCols).length;
+    if (total <= chatHeight) {
       this.scrollAnchor = null;
-      return;
-    }
-    if (this.pendingSelection) {
-      const pending = this.pendingSelection;
-      this.pendingSelection = null;
-      pending.resolve(null);
       this.scheduleRender();
       return;
     }
-    const page = Math.max(1, chatH - 2);
-    let end = this.scrollAnchor == null ? total : this.scrollAnchor;
-    end = Math.max(0, Math.min(total, end + direction * page));
-    this.scrollAnchor = end >= total ? null : Math.max(chatH, end);
+    const step = amount || Math.max(1, chatHeight - 2);
+    const end = Math.max(chatHeight, Math.min(total, (this.scrollAnchor == null ? total : this.scrollAnchor) + direction * step));
+    this.scrollAnchor = end >= total ? null : end;
     this.scheduleRender();
   }
 
   _handleClick(row, col) {
-    if (this.headerMode || row < 1) return;
+    if (this.headerMode || row < 1 || this.commandResult) return;
     const { cols, rows } = this.dimensions();
-    const layout = this._layout();
-    const boxLines = this._boxLines(layout, cols);
-    const suggestions = this._suggestionLines(cols);
-    const boxTop = rows - 1 - boxLines.length - suggestions.length;
-    const chatTop = rows >= 9 ? 3 : 2;
+    const { boxTop, chatTop, chatHeight, contentCols } = this._chatGeometry(cols, rows);
     if (row < chatTop + 1 || row >= boxTop + 1) return;
 
-    const chatH = Math.max(0, boxTop - chatTop);
-    const all = this._chatLines(Math.max(10, cols - 4));
+    const all = this._chatLines(contentCols);
     const end = this.scrollAnchor == null ? all.length : Math.min(all.length, this.scrollAnchor);
-    const start = Math.max(0, end - chatH);
+    const start = Math.max(0, end - chatHeight);
     const lineIndex = start + row - chatTop - 1;
-    const codeTarget = this._codeBlockClickTargets && this._codeBlockClickTargets.get(lineIndex);
+    const codeTarget = this._codeBlockClickTargets.get(lineIndex);
     if (codeTarget) {
       const item = codeTarget.item;
-      const plain = stripAnsi(all[lineIndex] || '');
-      const hintIndex = plain.indexOf(COPY_HINT);
+      const hintIndex = stripAnsi(all[lineIndex] || '').indexOf(COPY_HINT);
       if (hintIndex >= 0 && col - 2 >= hintIndex) {
         this.copyCodeBlock(item, codeTarget.blockIndex);
         return;
       }
       if (!(item.expandedCodeBlocks instanceof Set)) item.expandedCodeBlocks = new Set();
-      if (item.expandedCodeBlocks.has(codeTarget.blockIndex)) {
-        item.expandedCodeBlocks.delete(codeTarget.blockIndex);
-      } else {
-        item.expandedCodeBlocks.add(codeTarget.blockIndex);
-      }
-      this.scheduleRender();
+      if (item.expandedCodeBlocks.has(codeTarget.blockIndex)) item.expandedCodeBlocks.delete(codeTarget.blockIndex);
+      else item.expandedCodeBlocks.add(codeTarget.blockIndex);
+      this._keepPosition(start, chatHeight, contentCols);
       return;
     }
-
-    const line = all[lineIndex];
-    if (!line || !stripAnsi(line).includes('\u0064\u00fc\u015f\u00fcn\u00fcyor')) return;
-
-    const thinkingItem = this.items.slice().reverse().find(
-      (item) => item.kind === 'assistant' && item.thinking
-    );
-    if (!thinkingItem) return;
-    this.thinkingExpanded = !this.thinkingExpanded;
-    this.scheduleRender();
+    const tool = this._clickTargets.get(lineIndex);
+    if (tool) {
+      tool.expanded = !(tool.expanded != null ? tool.expanded : this.thinkingExpanded);
+      this._keepPosition(start, chatHeight, contentCols);
+    }
   }
 
   _submit() {
-    if (this.pendingConfirm) {
-      const answer = this.getInput().trim().toLowerCase();
-      const pending = this.pendingConfirm;
-      const always =
-        pending.allowAlways && ['a', 'hep', 'her zaman', 'always'].includes(answer);
-      const ok = always || ['y', 'yes', 'e', 'evet', 'onay', 'onayla', '1'].includes(answer);
-      this.pendingConfirm = null;
-      this.input = [];
-      this.cursor = 0;
-      pending.resolve(always ? 'always' : ok);
-      this.scheduleRender();
-      return;
-    }
+    if (this.pendingConfirm) return;
     const active = this._activeSuggestions();
     if (active) {
       const selected = active.items[active.selected];
@@ -2143,7 +2139,7 @@ class Screen {
         }
       }
       if (selected && active.kind === 'mention') {
-        const before = this.getInput().slice(0, this.cursor);
+        const before = this.input.slice(0, this.cursor).join('');
         const token = before.slice(before.lastIndexOf('@'));
         if (token !== selected.label) {
           this._acceptMention(selected.value);
@@ -2151,16 +2147,32 @@ class Screen {
         }
       }
     }
-    if (this.busy) return;
-    const text = this.getInput().trim();
-    if (!text) return;
-    if (this.history[this.history.length - 1] !== text) this.history.push(text);
+    if (this.input[this.cursor - 1] === '\\' && this.cursor === this.input.length) {
+      this.input.pop();
+      this.cursor -= 1;
+      this._insertText('\n');
+      return;
+    }
+    const shown = this.getInput().trim();
+    if (!shown) return;
+    const text = this._expandPastes(shown).trim();
+    this.pastes = new Map();
+    this._lastPaste = null;
+    if (text !== shown) this._shortened.set(text, shown);
+    if (this.history[this.history.length - 1] !== text) {
+      this.history.push(text);
+      if (this.onHistory) this.onHistory(text);
+    }
     this.histIndex = this.history.length;
     this.draft = null;
     this.input = [];
     this.cursor = 0;
     this.scrollAnchor = null;
     this.scheduleRender();
+    if (this.busy) {
+      this.queue.push(text);
+      return;
+    }
     if (this.onSubmit) {
       try {
         const result = this.onSubmit(text);
@@ -2172,6 +2184,7 @@ class Screen {
   }
 
   _abort() {
+    this._restoreQueue();
     if (this.onAbort) {
       try {
         this.onAbort();
@@ -2193,31 +2206,17 @@ class Screen {
   }
 
   _ctrlC() {
-    if (this.pendingConfirm) {
-      const pending = this.pendingConfirm;
-      this.pendingConfirm = null;
-      this.input = [];
-      this.cursor = 0;
-      pending.resolve(false);
-      this.scheduleRender();
-      return;
-    }
-    if (this.busy) {
-      this._abort();
-      return;
-    }
+    if (this.pendingConfirm) return this._finishConfirm(false);
+    if (this.busy) return this._abort();
     if (this.input.length) {
       this.input = [];
       this.cursor = 0;
       this._exitArmed = false;
       if (this._exitTimer) clearTimeout(this._exitTimer);
       this.scheduleRender();
-      return;
+      return undefined;
     }
-    if (this._exitArmed) {
-      this._requestExit();
-      return;
-    }
+    if (this._exitArmed) return this._requestExit();
     this._exitArmed = true;
     this.setNotice('Press Ctrl+C again to exit', 1600);
     if (this._exitTimer) clearTimeout(this._exitTimer);
@@ -2225,10 +2224,805 @@ class Screen {
       this._exitArmed = false;
       this._exitTimer = null;
     }, 1600);
+    return undefined;
+  }
+
+  _selectionOptions() {
+    const selection = this.pendingSelection;
+    if (!selection) return [];
+    if (selection._query !== selection.query) {
+      selection._query = selection.query;
+      selection._matches = fuzzyFilter(selection.query, selection.options, (option) => `${option.label} ${option.description}`);
+    }
+    return selection._matches;
+  }
+
+  /** A rounded panel. `tone` is a colour code for the border. */
+  _frameBox(cols, title, body, footer, tone) {
+    const { boxW } = this._boxGeometry(cols);
+    let border = tone || C.border;
+    if ((this.pendingConfirm || this.pendingSelection) && this._moving()) {
+      // A question that opens lights up once, so it is not overlooked.
+      const panel = this.pendingConfirm || this.pendingSelection;
+      if (!panel.openedAt) {
+        panel.openedAt = Date.now();
+        this._animate(750);
+      }
+      border = motion.flash(border, Date.now() - panel.openedAt, 700, 0.7);
+    }
+    const inner = boxW - 4;
+    const label = title ? ' ' + truncateVisible(title, Math.max(4, boxW - 8)) + border + ' ' : '';
+    const top = border + '╭─' + label + border + '─'.repeat(Math.max(0, boxW - 3 - visibleWidth(label))) + '╮' + C.reset;
+    const rows = body.map((row) => {
+      const text = visibleWidth(row) > inner ? truncateVisible(row, inner) : row;
+      return border + '│' + C.reset + ' ' + text + C.reset + ' '.repeat(Math.max(0, inner - visibleWidth(text))) + ' ' + border + '│' + C.reset;
+    });
+    const hint = footer ? ' ' + truncatePlain(footer, Math.max(4, boxW - 8)) + ' ' : '';
+    const bottom = border + '╰─' + C.grayDim + hint + border + '─'.repeat(Math.max(0, boxW - 3 - visibleWidth(hint))) + '╯' + C.reset;
+    return [top, ...rows, bottom];
+  }
+
+  _selectionLines(cols) {
+    const selection = this.pendingSelection;
+    const { boxW } = this._boxGeometry(cols);
+    const inner = boxW - 4;
+    const options = this._selectionOptions();
+    selection.selected = Math.max(0, Math.min(selection.selected, options.length - 1));
+    const visibleRows = this._selectionVisibleRows();
+    const start = Math.max(0, Math.min(selection.selected - Math.floor(visibleRows / 2), options.length - visibleRows));
+    const shown = options.slice(start, start + visibleRows);
+    const labelWidth = Math.min(Math.floor(inner * 0.55), Math.max(0, ...options.map((option) => visibleWidth(option.label))));
+    const rows = [];
+    if (selection.detail) {
+      for (const line of wrapText(selection.detail, inner).slice(0, 6)) rows.push(C.text + line);
+    }
+    if (selection.options.length > 8 || selection.query) {
+      rows.push(C.accent + '/ ' + C.text + selection.query + (selection.query ? '' : C.grayDim + 'type to filter'));
+      this._panelCursor = { row: rows.length, col: 5 + visibleWidth(selection.query) };
+    }
+    shown.forEach((option, index) => {
+      const active = start + index === selection.selected;
+      const label = padVisible(truncatePlain(option.label, Math.max(4, labelWidth)), labelWidth);
+      const current = option.value === selection.current ? C.green + ' ' + S.check : '';
+      const room = inner - labelWidth - 6;
+      const description = option.description && room > 8 ? '  ' + truncatePlain(option.description, room) : '';
+      rows.push(active
+        ? C.accent + S.prompt + ' ' + C.white + C.bold + label + C.reset + current + C.gray + description
+        : '  ' + C.text + label + current + C.grayDim + description);
+    });
+    if (!options.length) rows.push(C.grayDim + 'No matches');
+    const count = options.length > visibleRows ? `${selection.selected + 1}/${options.length}  ${S.sep}  ` : '';
+    return this._frameBox(cols, C.accentBright + C.bold + selection.question + C.reset, rows,
+      `${count}↑↓ choose  ${S.sep}  Enter confirm  ${S.sep}  Esc cancel`, C.accent);
+  }
+
+  _confirmChoices() {
+    const pending = this.pendingConfirm;
+    const choices = [{ key: 'y', label: pending.yesLabel || 'Yes', result: true }];
+    if (pending.allowAlways) {
+      choices.push({ key: '', label: pending.alwaysLabel || "Yes, and don't ask again this session", result: 'always' });
+    }
+    choices.push(pending.feedback
+      ? { key: 'n', label: 'No, and tell Fynext what to do instead', result: 'feedback' }
+      : { key: 'n', label: pending.noLabel || 'No', result: false });
+    return choices;
+  }
+
+  _confirmLines(cols) {
+    const pending = this.pendingConfirm;
+    const { boxW } = this._boxGeometry(cols);
+    const { rows: height } = this.dimensions();
+    const inner = boxW - 4;
+    const danger = pending.reasons.length > 0;
+    const tone = danger ? C.red : pending.approval ? C.orange : C.accent;
+    const choices = this._confirmChoices();
+    const footer = pending.typing
+      ? `Enter send  ${S.sep}  Esc back`
+      : `↑↓ choose  ${S.sep}  Enter confirm  ${S.sep}  Esc no`;
+    const tail = [''];
+    if (pending.typing) {
+      if (!pending.freeText) tail.push(C.text + 'What should Fynext do instead?');
+      const typed = this.getInput();
+      const visible = typed.length > inner - 4 ? '…' + typed.slice(-(inner - 5)) : typed;
+      tail.push(C.accent + S.prompt + ' ' + C.text + visible + (typed ? '' : C.grayDim + (pending.freeText ? 'type your answer' : 'optional; Enter alone just declines')));
+    } else {
+      choices.forEach((choice, index) => {
+        const active = index === pending.selected;
+        tail.push((active ? tone + S.prompt + ' ' + C.white + C.bold : '  ' + C.text) + `${index + 1}. ${choice.label}` + C.reset);
+      });
+    }
+    const head = [];
+    if (danger) {
+      const reason = pending.reasons.join('; ');
+      for (const line of wrapText('⚠ ' + reason.charAt(0).toUpperCase() + reason.slice(1), inner)) head.push(C.redBright + line);
+    }
+    if (pending.command != null) {
+      const lines = hardWrap(sanitize(pending.command), inner - 2).flatMap((line) => line.split('\n'));
+      lines.forEach((line, index) => head.push((index === 0 ? C.accent + '$ ' : '  ') + C.white + line));
+      if (pending.cwd && this._displayPath(pending.cwd) !== '.') head.push(C.grayDim + 'in ' + truncatePlain(this._displayPath(pending.cwd), inner - 3));
+    } else {
+      if (pending.question) for (const line of wrapText(pending.question, inner)) head.push(C.text + line);
+    }
+    let diff = [];
+    if (pending.diff && pending.diff.rows.length) {
+      head.push(C.green + '+' + pending.diff.added + ' ' + C.red + '-' + pending.diff.removed);
+      diff = this._diffLines(pending.diff.rows, inner, languageFor(pending.path));
+    }
+    // Everything must fit; long content scrolls while the choices stay visible.
+    const room = Math.max(2, height - 6 - tail.length);
+    const content = head.concat(diff);
+    const maxScroll = Math.max(0, content.length - room);
+    pending.scroll = Math.max(0, Math.min(pending.scroll, maxScroll));
+    pending.maxScroll = maxScroll;
+    const shown = content.slice(pending.scroll, pending.scroll + room);
+    if (maxScroll) {
+      const below = content.length - pending.scroll - room;
+      shown[shown.length - 1] = below > 0
+        ? C.grayDim + `… ${below + 1} more lines (PgUp/PgDn to read all)`
+        : shown[shown.length - 1];
+    }
+    const body = shown.concat(tail);
+    if (pending.typing) {
+      const typed = this.getInput();
+      const visible = typed.length > inner - 4 ? inner - 4 : visibleWidth(typed);
+      this._panelCursor = { row: body.length, col: 5 + visible };
+    }
+    return this._frameBox(cols, tone + C.bold + pending.title + C.reset, body, footer, tone);
+  }
+
+  _displayPath(value) {
+    const text = String(value || '');
+    const relative = path.relative(this.cwd, path.resolve(this.cwd, text));
+    if (!relative) return '.';
+    if (!relative.startsWith('..') && !path.isAbsolute(relative)) return relative.replace(/\\/g, '/');
+    const home = os.homedir();
+    return home && text.startsWith(home) ? '~' + text.slice(home.length).replace(/\\/g, '/') : text;
+  }
+
+  _diffLines(rows, width, language) {
+    const numbers = rows.map((row) => row.newNo || row.oldNo || 0);
+    const gutter = String(Math.max(1, ...numbers)).length;
+    const out = [];
+    for (const row of rows) {
+      if (row.type === 'gap') {
+        out.push(C.grayDim + ' '.repeat(gutter) + ' ' + row.text + C.reset);
+        continue;
+      }
+      const number = String(row.type === '-' ? row.oldNo : row.newNo).padStart(gutter);
+      const background = row.type === '+' ? C.bgAdd : row.type === '-' ? C.bgDel : '';
+      const sign = row.type === '+' ? C.green + '+' : row.type === '-' ? C.red + '-' : ' ';
+      const code = highlightLine(sanitize(row.text), language);
+      const textWidth = Math.max(4, width - gutter - 3);
+      hardWrap(C.text + code, textWidth).forEach((line, index) => {
+        const pad = background ? ' '.repeat(Math.max(0, textWidth - visibleWidth(line))) : '';
+        out.push(background + C.grayDim + (index === 0 ? number : ' '.repeat(gutter)) + ' ' +
+          (index === 0 ? sign : ' ') + ' ' + C.text + line + pad + C.reset);
+      });
+    }
+    return out;
+  }
+
+  _activityLines(cols) {
+    if (this.pendingConfirm || this.pendingSelection || this.pendingSecret) return [];
+    const running = this.items.filter((item) => item.kind === 'tool' && item.status === 'running').pop();
+    const last = this.items[this.items.length - 1];
+    const thinking = last && last.kind === 'assistant' && last.thinking ? last : null;
+    if (!this.busy && !running && !thinking) return [];
+    const status = this.status && !['build', 'plan', 'computer', 'thinking', 'ready'].includes(this.status) ? this.status : '';
+    const label = (running && running.action) || (thinking && thinking.progress) || status || (thinking ? 'Thinking' : 'Writing');
+    const parts = [];
+    if (this.busySince) {
+      const seconds = Math.floor((Date.now() - this.busySince) / 1000);
+      if (seconds >= 1) parts.push(seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`);
+    }
+    if (this.liveTokens) {
+      // Counts up instead of jumping.
+      const shown = this._shown;
+      shown.tokens = !this._moving() || shown.tokens > this.liveTokens ? this.liveTokens : Math.ceil(shown.tokens + (this.liveTokens - shown.tokens) * 0.25);
+      parts.push(`↓ ${formatCount(shown.tokens)} tokens`);
+    }
+    parts.push('esc to stop');
+    const suffix = `  ${parts.join(` ${S.sep} `)}`;
+    const text = truncatePlain(label.replace(/[.…]+$/, '') + '…', Math.max(8, cols - 6 - visibleWidth(suffix)));
+    const spinner = SPINNER[Math.floor(this.spinnerTick) % SPINNER.length];
+    const lines = [' ' + C.accent + spinner + C.reset + ' ' + sweepText(text, this.thinkingSweepTick, !process.env.NO_COLOR) + C.grayDim +
+      (visibleWidth(text + suffix) + 4 <= cols ? suffix : '') + C.reset];
+    return this.dimensions().rows >= 16 ? ['', ...lines] : lines;
+  }
+
+  _todoLines(cols) {
+    if (!this.todos.length || this.pendingConfirm || this.pendingSelection) return [];
+    const done = this.todos.filter((todo) => todo.status === 'completed').length;
+    if (done === this.todos.length && !this.busy) return [];
+    const { rows } = this.dimensions();
+    const current = this.todos.findIndex((todo) => todo.status !== 'completed');
+    const width = Math.max(8, cols - 6);
+    const head = ' ' + C.accentBright + C.bold + 'Tasks' + C.reset + C.grayDim + ` ${done}/${this.todos.length}` + C.reset;
+    if (rows < 22) {
+      const todo = this.todos[current];
+      return todo ? [head + C.gray + '  ' + truncatePlain(todo.content, width - 12) + C.reset] : [];
+    }
+    const max = 6;
+    const start = Math.max(0, Math.min(current - 1, this.todos.length - max));
+    const lines = ['', head];
+    for (const todo of this.todos.slice(start, start + max)) {
+      const text = truncatePlain(todo.content, width);
+      if (todo.status === 'completed') lines.push('  ' + this._settled(C.green, todo) + S.check + ' ' + this._settled(C.grayDim, todo) + '\x1b[9m' + text + '\x1b[29m' + C.reset);
+      else if (todo.status === 'in_progress') lines.push('  ' + (this.busy && this._moving() ? motion.breathe(C.accentDark, C.accentBright, Date.now() - this.busySince, 1400) : C.accent) + '▸ ' + C.white + text + C.reset);
+      else lines.push('  ' + C.grayDim + S.ring + ' ' + C.gray + text + C.reset);
+    }
+    const hidden = this.todos.length - Math.min(this.todos.length, start + max);
+    if (hidden > 0) lines.push('    ' + C.grayDim + `+${hidden} more` + C.reset);
+    return lines;
+  }
+
+  _displayHome(value) {
+    const home = os.homedir();
+    const text = String(value || '');
+    return home && (text === home || text.startsWith(home + path.sep)) ? '~' + text.slice(home.length) : text;
+  }
+
+  setWelcome(info) {
+    this.welcome = Object.assign({}, this.welcome, info);
+    this.scheduleRender();
+  }
+
+  _chatGeometry(cols, rows) {
+    const { innerW } = this._boxGeometry(cols);
+    const layout = layoutInput(this.input, this.cursor, innerW);
+    const boxLines = this._boxLines(layout, cols);
+    const panelCursor = this._panelCursor;
+    let above = this._suggestionLines(cols);
+    const room = Math.max(0, rows - 1 - boxLines.length - 3);
+    if (above.length > room) above = above.slice(above.length - room);
+    const boxTop = Math.max(0, rows - 1 - boxLines.length - above.length);
+    const chatTop = rows >= 9 ? 3 : 2;
+    return {
+      layout, boxLines, above, boxTop, chatTop, panelCursor,
+      chatHeight: Math.max(0, boxTop - chatTop),
+      contentCols: Math.max(10, cols - 4)
+    };
+  }
+
+  redraw() {
+    this._frameLines = null;
+    this._frameCursor = null;
+    this.render();
+  }
+
+  /** Hand the terminal to another program, such as an editor, then restore it. */
+  suspend(callback) {
+    if (!this.started) return callback();
+    this._suspended = true;
+    this.stdin.removeListener('data', this._onData);
+    this.stdin.pause();
+    this._leaveTerminal();
+    try {
+      return callback();
+    } finally {
+      this._suspended = false;
+      this._enterTerminal();
+      this.stdin.on('data', this._onData);
+      this.stdin.resume();
+      this.redraw();
+    }
+  }
+
+  _enterTerminal() {
+    this.stdout.write(ESC + '?1049h' + ESC + '?25l' + ESC + '?2004h');
+    this._applyMouse();
+    try {
+      this.stdin.setRawMode(true);
+    } catch (_) {
+      /* yoksay */
+    }
+  }
+
+  _leaveTerminal() {
+    try {
+      this.stdin.setRawMode(false);
+    } catch (_) {
+      /* yoksay */
+    }
+    this.stdout.write(ESC + '?1006l' + ESC + '?1000l' + ESC + '?2004l' + C.reset + ESC + '?25h' + ESC + '?1049l');
+  }
+
+  _applyMouse() {
+    this.stdout.write(this.mouse ? ESC + '?1000h' + ESC + '?1006h' : ESC + '?1006l' + ESC + '?1000l');
+  }
+
+  setMouse(value) {
+    this.mouse = !!value;
+    if (this.started) this._applyMouse();
+  }
+
+  _setTitle() {
+    if (!this.started) return;
+    const title = `${this.pendingConfirm ? '? ' : this.busy ? '● ' : ''}fynext — ${path.basename(this.cwd)}`.replace(/[\x00-\x1f\x7f]/g, '');
+    if (title === this._title) return;
+    this._title = title;
+    this.stdout.write('\x1b]0;' + title + '\x07');
+  }
+
+  setTodos(todos) {
+    const before = new Map(this.todos.map((todo) => [todo.content, todo]));
+    this.todos = (Array.isArray(todos) ? todos : []).map((todo) => {
+      const old = before.get(todo.content);
+      const finished = todo.status === 'completed' && old && old.status !== 'completed';
+      return Object.assign({}, todo, { endedAt: finished ? Date.now() : old && old.endedAt });
+    });
+    if (this.todos.some((todo) => todo.endedAt && Date.now() - todo.endedAt < 50)) this._animate(750);
+    this.scheduleRender();
+  }
+
+  setCustomCommands(commands) {
+    this.customCommands = (commands || []).map((command) => ({
+      name: command.name, description: command.description, takesArgs: true, custom: true
+    }));
+  }
+
+  setInputHistory(entries) {
+    this.history = (entries || []).slice();
+    this.histIndex = this.history.length;
+  }
+
+  /** Messages typed while a task was running. `steerable` leaves commands queued. */
+  takeQueued(steerable) {
+    if (!steerable) return this.queue.splice(0, 1);
+    const taken = this.queue.filter((text) => !/^[/!]/.test(text));
+    if (!taken.length) return [];
+    this.queue = this.queue.filter((text) => /^[/!]/.test(text));
+    this.scheduleRender();
+    return taken;
+  }
+
+  _restoreQueue() {
+    if (!this.queue.length) return;
+    const text = this.queue.concat(this._expandPastes(this.getInput()) || []).join('\n');
+    this.queue = [];
+    this.recall(text);
+  }
+
+  toolOutput(text, id) {
+    const item = this.items.filter((entry) => entry.kind === 'tool' && entry.status === 'running' && (id == null || entry.id === id)).pop();
+    if (!item) return;
+    item.live = (item.live + String(text)).slice(-4000);
+    this.scheduleRender();
+  }
+
+  _finishConfirm(value) {
+    const pending = this.pendingConfirm;
+    if (!pending) return;
+    this.pendingConfirm = null;
+    pending.resolve(value);
+    this.scheduleRender();
+  }
+
+  _chooseConfirm(choice) {
+    const pending = this.pendingConfirm;
+    if (!choice || Date.now() < pending.armedAt) return;
+    if (choice.result === 'feedback') {
+      pending.typing = true;
+      this.input = [];
+      this.cursor = 0;
+      this.scheduleRender();
+      return;
+    }
+    this._finishConfirm(choice.result);
+  }
+
+  _confirmKey(key) {
+    const pending = this.pendingConfirm;
+    if (key === 'ctrl+c') return this._finishConfirm(false);
+    if (pending.typing) {
+      if (key === 'escape' && pending.freeText) return this._finishConfirm(false);
+      if (key === 'escape') {
+        pending.typing = false;
+        this.input = [];
+        this.cursor = 0;
+        return this.scheduleRender();
+      }
+      if (key === 'enter') return this._finishConfirm({ allow: false, feedback: this.getInput().trim() });
+      if (key === 'backspace') return this._backspace();
+      if (key === 'delete') return this._delete();
+      if (key === 'ctrl+w') return this._deleteWord();
+      if (key === 'ctrl+u') {
+        this.input = [];
+        this.cursor = 0;
+        return this.scheduleRender();
+      }
+      return undefined;
+    }
+    const choices = this._confirmChoices();
+    if (key === 'escape') return this._finishConfirm(false);
+    if (key === 'enter') return this._chooseConfirm(choices[pending.selected]);
+    if (key === 'up' || key === 'shift+tab') pending.selected = (pending.selected - 1 + choices.length) % choices.length;
+    else if (key === 'down' || key === 'tab') pending.selected = (pending.selected + 1) % choices.length;
+    else if (key === 'pageup' || key === 'wheelup') pending.scroll = Math.max(0, pending.scroll - (key === 'pageup' ? 8 : 3));
+    else if (key === 'pagedown' || key === 'wheeldown') pending.scroll = Math.min(pending.maxScroll || 0, pending.scroll + (key === 'pagedown' ? 8 : 3));
+    return this.scheduleRender();
+  }
+
+  _commands() {
+    const seen = new Set();
+    return SLASH_COMMANDS.concat(this.customCommands).filter((command) => {
+      if (seen.has(command.name)) return false;
+      seen.add(command.name);
+      return true;
+    });
+  }
+
+  _openHistorySearch() {
+    if (this.pendingConfirm || this.pendingSelection) return;
+    const entries = [...new Set(this.history.slice().reverse())].slice(0, 200);
+    if (!entries.length) {
+      this.setNotice('No earlier messages', 1500);
+      return;
+    }
+    this.selectOption('Search earlier messages', entries).then((value) => {
+      if (value) this.recall(value);
+    });
+  }
+
+  /** Formatting a long reply is expensive, so unchanged messages are kept. */
+  _cachedBody(item, width, style) {
+    const expanded = item.expandedCodeBlocks instanceof Set ? [...item.expandedCodeBlocks].join(',') : '';
+    const key = [width, style, C.accent, C.text, this.codeView, expanded, item.text.length].join('|');
+    const cached = this._bodyCache.get(item);
+    if (cached && cached.key === key && cached.text === item.text) return cached;
+    const targets = [];
+    const lines = this._messageBody(item.text, width, style, item.kind === 'assistant' ? item : null,
+      (blockIndex, index) => targets.push([index, blockIndex]));
+    if (!lines.length) lines.push('  ');
+    const entry = { key, text: item.text, lines, targets };
+    this._bodyCache.set(item, entry);
+    return entry;
+  }
+
+  _thinkingDetails(width) {
+    let requestIndex = this.items.length - 1;
+    while (requestIndex >= 0 && this.items[requestIndex].kind !== 'user') requestIndex -= 1;
+    const request = requestIndex >= 0 ? this.items[requestIndex].text : '';
+    const steps = requestIndex >= 0 ? this.items.slice(requestIndex + 1).filter((entry) => entry.kind === 'tool') : [];
+    const lines = request ? wrapText('Request: ' + sanitize(request), Math.max(8, width - 4)).slice(0, 3) : ['Evaluating request.'];
+    lines.push(steps.length ? `${steps.length} step${steps.length === 1 ? '' : 's'} finished; choosing the next one.` : 'Choosing the first step.');
+    return lines;
+  }
+
+  _toolHasBody(item) {
+    return !!(item.diff || item.output || item.live || item.command);
+  }
+
+  /** The mark of a step that just ended flashes once. */
+  _settled(color, item) {
+    const age = item.endedAt ? Date.now() - item.endedAt : Infinity;
+    return this._moving() && age < 700 ? motion.flash(color, age) : color;
+  }
+
+  /** How far a new item has appeared, from 0.3 to 1. */
+  _appearance(item) {
+    if (!this._moving()) return 1;
+    if (!this._born.has(item)) {
+      this._born.set(item, this._quietItems ? 0 : Date.now());
+      if (!this._quietItems) this._animate(320);
+    }
+    const age = Date.now() - this._born.get(item);
+    return age >= 280 ? 1 : 0.3 + 0.7 * motion.ease(age / 280);
+  }
+
+  _pushTool(lines, item, width) {
+    const first = lines.length;
+    const running = item.status === 'running';
+    const expanded = item.expanded != null ? item.expanded : this.thinkingExpanded;
+    const mark = running
+      ? C.accent + SPINNER[Math.floor(this.spinnerTick) % SPINNER.length]
+      : item.status === 'ok' ? this._settled(C.green, item) + S.dot : item.status === 'declined' ? C.yellow + S.ring : this._settled(C.red, item) + S.dot;
+    const counts = item.diff ? `  ${C.green}+${item.diff.added} ${C.red}-${item.diff.removed}` : '';
+    const failed = item.status === 'error';
+    const summary = item.summary && !item.diff ? `  ${failed ? C.red : item.status === 'declined' ? C.yellow : C.grayDim}${item.summary}` : '';
+    const title = `${mark}${C.reset} ${C.white}${truncatePlain(item.action || item.name, Math.max(8, width - 4))}`;
+    const oneLine = title + counts + summary;
+    if (visibleWidth(oneLine) <= width) lines.push(oneLine + C.reset);
+    else {
+      lines.push(title + counts + C.reset);
+      if (item.summary) {
+        wrapText(item.summary, width - 4).slice(0, expanded ? 20 : 3).forEach((line, index) => {
+          lines.push(C.grayDim + (index === 0 ? `  ${S.branch} ` : '    ') + (failed ? C.red : C.grayDim) + line + C.reset);
+        });
+      }
+    }
+    const generic = item.command && !(item.action || '').includes(item.command);
+    if (generic) lines.push(`  ${C.grayDim}$ ${C.gray}${truncatePlain(item.command.replace(/\s+/g, ' '), Math.max(8, width - 5))}${C.reset}`);
+
+    let detail = [];
+    let limit = 0;
+    let fromEnd = false;
+    if (item.diff) {
+      detail = this._cachedDetail(item, width - 2, () => this._diffLines(item.diff.rows, width - 2, languageFor(item.path)));
+      limit = 14;
+    } else if (item.output || item.live) {
+      const text = (item.output || sanitize(item.live)).replace(/\s+$/, '');
+      const build = () => text.split('\n').flatMap((line) => hardWrap(line, width - 4)).map((line) => C.border + '│ ' + (failed ? C.text : C.gray) + line + C.reset);
+      detail = item.output ? this._cachedDetail(item, width - 2, build) : build();
+      limit = failed ? 12 : 6;
+      fromEnd = true;
+    }
+    const hidden = expanded ? 0 : Math.max(0, detail.length - limit);
+    const shown = hidden ? (fromEnd ? detail.slice(-limit) : detail.slice(0, limit)) : detail;
+    const more = hidden ? `  ${C.grayDim}… ${hidden} more line${hidden === 1 ? '' : 's'} (click or ctrl+t)${C.reset}` : '';
+    if (more && fromEnd) lines.push(more);
+    for (const line of shown) lines.push('  ' + line);
+    if (more && !fromEnd) lines.push(more);
+    if (detail.length > limit) {
+      for (let i = first; i < lines.length; i += 1) this._clickTargets.set(i, item);
+    }
+  }
+
+  _cachedDetail(item, width, build) {
+    const key = `${width}|${C.text}|${C.green}`;
+    const cached = this._detailCache.get(item);
+    if (cached && cached.key === key) return cached.lines;
+    const lines = build();
+    this._detailCache.set(item, { key, lines });
+    return lines;
+  }
+
+  _isCodeExpanded(item, blockIndex, lineCount) {
+    const toggled = item.expandedCodeBlocks instanceof Set && item.expandedCodeBlocks.has(blockIndex);
+    return this.codeView === 'auto' && lineCount <= AUTO_EXPAND_LINES ? !toggled : toggled;
+  }
+
+  setCodeView(value) {
+    this.codeView = value === 'auto' ? 'auto' : 'collapsed';
+    this.scheduleRender();
+  }
+
+  _moveWord(direction) {
+    let index = this.cursor;
+    if (direction < 0) {
+      while (index > 0 && /\s/.test(this.input[index - 1])) index -= 1;
+      while (index > 0 && !/\s/.test(this.input[index - 1])) index -= 1;
+    } else {
+      while (index < this.input.length && /\s/.test(this.input[index])) index += 1;
+      while (index < this.input.length && !/\s/.test(this.input[index])) index += 1;
+    }
+    this.cursor = index;
+    this.scheduleRender();
+  }
+
+  /** A large paste becomes a short placeholder and is expanded when sent. */
+  _paste(text) {
+    const value = sanitizeInput(text);
+    if (this.pendingSecret || this.pendingSelection || this.pendingConfirm) {
+      this._insertText(value);
+      return;
+    }
+    const file = value.trim().replace(/^(["'])(.*)\1$/, '$2');
+    if (isImagePath(file) && !file.includes('\n') && fs.existsSync(path.resolve(this.cwd, file))) {
+      this.insertImage(path.resolve(this.cwd, file));
+      return;
+    }
+    // A slow terminal can deliver one paste in several pieces.
+    const last = this._lastPaste;
+    const before = this.input.slice(0, this.cursor).join('');
+    if (last && Date.now() - last.at < 250 && before.endsWith(last.label)) {
+      this._backspace();
+      const joined = this.pastes.get(last.label) + value;
+      this.pastes.delete(last.label);
+      this._insertPaste(joined);
+      return;
+    }
+    this._insertPaste(value);
+  }
+
+  _insertPaste(value) {
+    if (!isLongPaste(value)) {
+      this._insertText(value);
+      return;
+    }
+    const lineCount = value.replace(/\n+$/, '').split('\n').length;
+    let number = 1;
+    while ([...this.pastes.keys()].some((label) => label.startsWith(`[Pasted text #${number} `))) number += 1;
+    const size = `${Array.from(value).length.toLocaleString('en-US')} characters`;
+    const label = `[Pasted text #${number} · ${lineCount > 1 ? `${lineCount} lines · ` : ''}${size}]`;
+    this.pastes.set(label, value);
+    this._insertText(label);
+    this._lastPaste = { label, at: Date.now() };
+  }
+
+  /** Put earlier text back into the input, shortened when it is long. */
+  recall(text) {
+    this.input = [];
+    this.cursor = 0;
+    this.pastes = new Map();
+    this._insertPaste(sanitizeInput(text));
+  }
+
+  insertImage(filePath) {
+    let number = 1;
+    while (this.pastes.has(`[Image #${number}]`)) number += 1;
+    const label = `[Image #${number}]`;
+    this.pastes.set(label, `@"${filePath}"`);
+    const previous = this.input[this.cursor - 1];
+    this._insertText(`${previous && !/\s/.test(previous) ? ' ' : ''}${label} `);
+  }
+
+  voiceHandler(fn) {
+    this.onVoice = fn;
+  }
+
+  /** state: '', 'starting', 'listening', 'hearing', or 'writing'. */
+  setVoice(state, level) {
+    this.voice = state || '';
+    this.voiceLevel = Number(level) || 0;
+    this.scheduleRender();
+  }
+
+  questionOpen() {
+    return !!(this.pendingConfirm || this.pendingSelection || this.pendingSecret);
+  }
+
+  /** A spoken "no". There is no spoken "yes": anyone in the room could say it. */
+  answerNo() {
+    if (!this.pendingConfirm) return false;
+    this._finishConfirm(false);
+    return true;
+  }
+
+  insertText(text) {
+    const before = this.input[this.cursor - 1];
+    this._insertText(`${before && !/\s/.test(before) ? ' ' : ''}${text}`);
+  }
+
+  imageHandler(fn) {
+    this.onPasteImage = fn;
+  }
+
+  /**
+   * Many Windows terminals do not mark pasted text, so every line break would
+   * send a message. Text that arrives faster than anyone types is a paste.
+   */
+  _ingest(chunk) {
+    if (!this.started) return;
+    if (this._escTimer) {
+      clearTimeout(this._escTimer);
+      this._escTimer = null;
+    }
+    const now = Date.now();
+    const quick = now - this._lastChunkAt < 12;
+    this._lastChunkAt = now;
+    const plain = !this._raw && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(chunk);
+    if (plain && (this._burst != null || quick || Array.from(chunk).length > 1)) {
+      if (this._burst == null) this._burst = '';
+      this._burst += chunk;
+      clearTimeout(this._burstTimer);
+      this._burstTimer = setTimeout(() => this._flushBurst(), 30);
+      return;
+    }
+    this._flushBurst();
+    this._burstLead = plain && /\S/.test(chunk) ? { text: chunk, at: now } : null;
+    this._raw += chunk;
+    this._processRaw();
+  }
+
+  _flushBurst() {
+    clearTimeout(this._burstTimer);
+    if (this._burst == null) return;
+    const text = this._burst;
+    this._burst = null;
+    if (this.pendingConfirm && !this.pendingConfirm.typing && Array.from(text).length > 1) {
+      // Pasted or very fast text is never an answer to an approval.
+      this._burstLead = null;
+      return;
+    }
+    const body = text.replace(/[\r\n]+$/, '');
+    const continued = this._lastPaste && Date.now() - this._lastPaste.at < 250;
+    if (/[\r\n]/.test(body) || body.length >= 200 || (continued && body)) {
+      // The first character may already have been handled as a key press.
+      const lead = this._burstLead;
+      const typed = lead && Date.now() - lead.at < 5000 && this._burstFollows(lead);
+      if (typed) this._backspace();
+      this._burstLead = null;
+      this._paste((typed ? lead.text : '') + text);
+      return;
+    }
+    this._burstLead = null;
+    this._raw += text;
+    this._processRaw();
+  }
+
+  _burstFollows(lead) {
+    return !this.pendingConfirm && !this.pendingSelection && !this.pendingSecret && this.input[this.cursor - 1] === lead.text;
+  }
+
+  _expandPastes(text) {
+    let value = text;
+    for (const [label, content] of this.pastes) value = value.split(label).join(content);
+    return value;
+  }
+
+  /** After expanding something, keep the first visible line where it was. */
+  _keepPosition(start, chatHeight, contentCols) {
+    const total = this._chatLines(contentCols).length;
+    const end = start + chatHeight;
+    this.scrollAnchor = end >= total ? null : Math.max(chatHeight, end);
+    this.scheduleRender();
+  }
+
+  _escape() {
+    if (this.busy) return this._abort();
+    const now = Date.now();
+    const twice = now - this._escapeAt < 900;
+    this._escapeAt = twice ? 0 : now;
+    if (this.input.length) {
+      if (!twice) return this.setNotice('Esc again to clear', 900);
+      this.input = [];
+      this.cursor = 0;
+      return this.scheduleRender();
+    }
+    if (this.scrollAnchor != null) {
+      this.scrollAnchor = null;
+      return this.scheduleRender();
+    }
+    if (!this.onRewind || this.headerMode) return undefined;
+    if (!twice) return this.setNotice('Esc again to rewind', 900);
+    return this.onRewind();
+  }
+
+  rewindHandler(fn) {
+    this.onRewind = fn;
+  }
+
+  permissionHandler(fn) {
+    this.onPermissionCycle = fn;
+  }
+
+  historyHandler(fn) {
+    this.onHistory = fn;
+  }
+
+  editorHandler(fn) {
+    this.onEditor = fn;
+  }
+
+  showShortcuts() {
+    const rows = [
+      ['Enter', 'send · while working: queue a follow-up'],
+      ['Alt+Enter, Ctrl+J, \\ Enter', 'new line'],
+      ['Tab', 'switch between Plan and Build'],
+      ['Shift+Tab', 'cycle permissions: ask, auto-accept edits, auto-approve'],
+      ['Esc', 'stop the task'],
+      ['Esc Esc', 'clear the message, or rewind the conversation'],
+      ['↑ / ↓', 'earlier messages'],
+      ['Ctrl+R', 'search earlier messages'],
+      ['Ctrl+G', 'write the message in your editor'],
+      ['Alt+V', 'attach the picture on the clipboard'],
+      ['F2', 'speak: what you say goes into the box'],
+      ['Ctrl+P', 'command palette'],
+      ['Ctrl+T', 'expand or collapse all tool output'],
+      ['Ctrl+Y', 'copy the last code block'],
+      ['Ctrl+O', 'new conversation'],
+      ['PgUp / PgDn, wheel', 'scroll · End returns to the latest message'],
+      ['Shift + drag', 'select text (or turn the mouse off with /mouse off)'],
+      ['Ctrl+W, Ctrl+U, Ctrl+K', 'delete word, message, rest of line'],
+      ['Alt+B / Alt+F', 'move by word'],
+      ['@file', 'attach a file, folder, or image'],
+      ['!command', 'run a shell command yourself'],
+      ['Ctrl+C twice, Ctrl+D', 'exit']
+    ];
+    const width = Math.max(...rows.map(([keys]) => visibleWidth(keys)));
+    this.showCommandResult(
+      rows.map(([keys, text]) => C.accentBright + padVisible(keys, width) + C.reset + C.text + '   ' + text).join('\n'),
+      { markup: true, title: 'Keyboard shortcuts' }
+    );
   }
 
   _handleKey(key) {
     if (!key) return;
+    if (key === 'f2') {
+      if (this.onVoice) this.onVoice();
+      return;
+    }
     if (this._keybindMap && this._keybindMap[key]) key = this._keybindMap[key];
     if (this.pendingSecret) {
       if (key === 'enter') return this._finishSecret(this.secretInput.trim() || null);
@@ -2258,26 +3052,27 @@ class Screen {
     }
     if (this.pendingSelection) {
       const selection = this.pendingSelection;
-      if (key === 'up' || key === 'wheelup') {
-        selection.selected = (selection.selected - 1 + selection.options.length) % selection.options.length;
+      const options = this._selectionOptions();
+      const move = (index) => {
+        selection.selected = options.length ? (index + options.length) % options.length : 0;
         return this.scheduleRender();
-      }
-      if (key === 'down' || key === 'wheeldown') {
-        selection.selected = (selection.selected + 1) % selection.options.length;
-        return this.scheduleRender();
-      }
-      if (key === 'pageup') {
-        selection.selected = Math.max(0, selection.selected - Math.max(1, this._selectionVisibleRows() - 1));
-        return this.scheduleRender();
-      }
-      if (key === 'pagedown') {
-        selection.selected = Math.min(selection.options.length - 1, selection.selected + Math.max(1, this._selectionVisibleRows() - 1));
-        return this.scheduleRender();
+      };
+      const page = Math.max(1, this._selectionVisibleRows() - 1);
+      if (key === 'up' || key === 'wheelup' || key === 'ctrl+p') return move(selection.selected - 1);
+      if (key === 'down' || key === 'wheeldown' || key === 'ctrl+n' || key === 'tab') return move(selection.selected + 1);
+      if (key === 'pageup') return move(Math.max(0, selection.selected - page));
+      if (key === 'pagedown') return move(Math.min(options.length - 1, selection.selected + page));
+      if (key === 'home') return move(0);
+      if (key === 'end') return move(options.length - 1);
+      if (key === 'backspace' || key === 'ctrl+w' || key === 'ctrl+u') {
+        selection.query = key === 'backspace' ? Array.from(selection.query).slice(0, -1).join('') : '';
+        return move(0);
       }
       if (key === 'enter') {
+        const chosen = options[selection.selected];
+        if (!chosen) return undefined;
         this.pendingSelection = null;
-        const chosen = selection.options[selection.selected];
-        selection.resolve(chosen ? chosen.value : null);
+        selection.resolve(chosen.value);
         return this.scheduleRender();
       }
       if (key === 'escape' || key === 'ctrl+c') {
@@ -2285,41 +3080,12 @@ class Screen {
         selection.resolve(null);
         return this.scheduleRender();
       }
-      return;
+      return undefined;
     }
-    if (key === 'wheelup') return this._scrollChat(-1);
-    if (key === 'wheeldown') return this._scrollChat(1);
+    if (this.pendingConfirm) return this._confirmKey(key);
+    if (key === 'wheelup') return this._scrollChat(-1, 3);
+    if (key === 'wheeldown') return this._scrollChat(1, 3);
     if (key === 'ctrl+y') return this.copyLastCodeBlock();
-    if (this.pendingConfirm) {
-      if (key === 'enter') return this._submit();
-      if (key === 'ctrl+c') return this._ctrlC();
-      if (key === 'escape') {
-        const pending = this.pendingConfirm;
-        this.pendingConfirm = null;
-        this.input = [];
-        this.cursor = 0;
-        pending.resolve(false);
-        return this.scheduleRender();
-      }
-      if (key === 'backspace') return this._backspace();
-      if (key === 'delete') return this._delete();
-      if (key === 'left' || key === 'ctrl+b') return this._moveHorizontal(-1);
-      if (key === 'right' || key === 'ctrl+f') return this._moveHorizontal(1);
-      if (key === 'home' || key === 'ctrl+a') return this._goHome();
-      if (key === 'end' || key === 'ctrl+e') return this._goEnd();
-      if (key === 'ctrl+u') {
-        this.input = [];
-        this.cursor = 0;
-        this.scheduleRender();
-      }
-      return;
-    }
-    if (this.busy) {
-      if (key === 'ctrl+c') return this._ctrlC();
-      if (key === 'pageup') return this._scrollChat(-1);
-      if (key === 'pagedown') return this._scrollChat(1);
-      return;
-    }
     const active = this._activeSuggestions();
     if (active && key === 'up') {
       if (active.kind === 'slash' || active.kind === 'slash-argument') {
@@ -2338,6 +3104,20 @@ class Screen {
       return this.scheduleRender();
     }
     switch (key) {
+      case 'escape':
+        return this._escape();
+      case 'shift+tab':
+        return this.onPermissionCycle ? this.onPermissionCycle() : undefined;
+      case 'ctrl+r':
+        return this._openHistorySearch();
+      case 'ctrl+g':
+        return this.onEditor && !this.busy ? this.onEditor() : undefined;
+      case 'paste-image':
+        return this.onPasteImage ? this.onPasteImage() : undefined;
+      case 'word+left':
+        return this._moveWord(-1);
+      case 'word+right':
+        return this._moveWord(1);
       case 'enter':
         return this._submit();
       case 'newline':
@@ -2360,6 +3140,11 @@ class Screen {
       case 'ctrl+a':
         return this._goHome();
       case 'end':
+        if (!this.input.length && this.scrollAnchor != null) {
+          this.scrollAnchor = null;
+          return this.scheduleRender();
+        }
+        return this._goEnd();
       case 'ctrl+e':
         return this._goEnd();
       case 'ctrl+u':
@@ -2383,9 +3168,9 @@ class Screen {
       case 'ctrl+t':
         return this.toggleDetails();
       case 'ctrl+o':
-        return this.onNewConversation ? this.onNewConversation() : undefined;
+        return this.onNewConversation && !this.busy ? this.onNewConversation() : undefined;
       case 'ctrl+l':
-        return this.render();
+        return this.redraw();
       case 'ctrl+c':
         return this._ctrlC();
       case 'ctrl+d':
@@ -2400,7 +3185,7 @@ class Screen {
           }
           return this._acceptMention(selected.value);
         }
-        return this.onModeToggle ? this.onModeToggle() : undefined;
+        return this.onModeToggle && !this.busy ? this.onModeToggle() : undefined;
       case 'pageup':
         return this._scrollChat(-1);
       case 'pagedown':
@@ -2417,7 +3202,24 @@ class Screen {
       return;
     }
     if (code < 0x20) return;
-    if (this.pendingSelection || (this.busy && !this.pendingConfirm)) return;
+    if (this.commandResult) {
+      if (ch === 'q' || ch === ' ') this._closeCommandResult();
+      return;
+    }
+    if (this.pendingConfirm && !this.pendingConfirm.typing) {
+      const choices = this._confirmChoices();
+      const letter = ch.toLocaleLowerCase('en');
+      const choice = choices[Number(ch) - 1] || choices.find((entry) => entry.key === (letter === 'e' ? 'y' : letter));
+      if (choice) this._chooseConfirm(choice);
+      // Someone is writing a message, not answering: ignore what follows.
+      else this.pendingConfirm.armedAt = Date.now() + 1000;
+      return;
+    }
+    if (ch === '?' && !this.input.length && !this.pendingConfirm && !this.pendingSelection && !this.pendingSecret) {
+      this.showShortcuts();
+      return;
+    }
+    this._lastKeyAt = Date.now();
     this._insertText(ch);
   }
 
@@ -2450,7 +3252,8 @@ class Screen {
     }
     if (buf.startsWith('\x1b\r') || buf.startsWith('\x1b\n')) return { len: 2, key: 'newline' };
     if (buf.length < 2) return null;
-    return { len: 2, key: null };
+    const alt = { b: 'word+left', f: 'word+right', '\x7f': 'ctrl+w', '\b': 'ctrl+w', v: 'paste-image' }[buf[1]];
+    return { len: 2, key: alt || null };
   }
 
   _armEscapeFlush() {
@@ -2480,7 +3283,7 @@ class Screen {
         if (end < 0) return;
         const pasted = this._raw.slice(6, end);
         this._raw = this._raw.slice(end + 6);
-        this._insertText(pasted);
+        this._paste(pasted);
         continue;
       }
       if (this._raw.codePointAt(0) === 0x1b) {
@@ -2499,16 +3302,6 @@ class Screen {
       this._raw = this._raw.slice(ch.length);
       this._handleChar(ch);
     }
-  }
-
-  _ingest(chunk) {
-    if (!this.started) return;
-    if (this._escTimer) {
-      clearTimeout(this._escTimer);
-      this._escTimer = null;
-    }
-    this._raw += chunk;
-    this._processRaw();
   }
 }
 
